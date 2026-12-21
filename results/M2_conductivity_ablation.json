@@ -1,0 +1,171 @@
+{
+  "assumptions": {
+    "Cdry_J_m3_K": 1300000.0,
+    "theta_r": 0,
+    "theta_s": 0.45,
+    "note": "Assumed sensitivity scenario, not independently measured site material properties; dry k .01--4 W/mK, conductivity increment zero (fourth parameter inactive). Coefficients inferred from temperature, not measured. No fixed layer interface. Moisture prescribed from original 144h CSV; theta percent converted to fraction. CTt omits water transport/latent heat and is not full enthalpy conservation."
+  },
+  "protocol": "Fit Aug15--17; Aug18--19 and Aug20 exploratory checks already inspected. Same measured 2/20in boundaries; no output offsets. Objective equal depth normalized squared error.",
+  "M2_description": "No fixed interface: log dry conductivity linearly interpolated through 2,8,20in controls; k=k_dry(z); C=1.3e6+4.18e6 theta. Assumed bounds, not independently measured properties.",
+  "models": {
+    "M2": {
+      "params_exp": [
+        2.3426369622035477,
+        0.08303215858578564,
+        0.010000000000000004,
+        0.0010000000000000002
+      ],
+      "success": true,
+      "training_objective": 0.5636007580307221,
+      "grid_time_joint_change_C": 0.028964424558584057,
+      "metrics": {
+        "train": {
+          "rmse_C": [
+            2.865673353362532,
+            0.6595064384008446
+          ],
+          "bias_C": [
+            -2.8078536138423362,
+            -0.5732344749122424
+          ],
+          "balanced_MSE": 0.5636007580307221,
+          "correlation": [
+            0.98753530113063,
+            0.947223964090491
+          ],
+          "daily_amp_pred_over_obs": [
+            1.0361144406924985,
+            1.072464654327539
+          ],
+          "peak_delay_h": [
+            -0.47687291966555406,
+            0.72782700971919
+          ]
+        },
+        "Aug18_19": {
+          "rmse_C": [
+            3.042963329259824,
+            0.7465690934312141
+          ],
+          "bias_C": [
+            -2.972390741550871,
+            -0.7077714194249474
+          ],
+          "balanced_MSE": 0.6700593570176748,
+          "correlation": [
+            0.9838695532988533,
+            0.9768433326638111
+          ],
+          "daily_amp_pred_over_obs": [
+            1.0417214910070869,
+            1.1537045094421043
+          ],
+          "peak_delay_h": [
+            -0.5477539951597479,
+            0.4871690892579502
+          ]
+        },
+        "Aug20": {
+          "rmse_C": [
+            3.192768292637813,
+            0.7573146501492762
+          ],
+          "bias_C": [
+            -3.129509767982148,
+            -0.7067893053083935
+          ],
+          "balanced_MSE": 0.7169655325642665,
+          "correlation": [
+            0.9885090597703191,
+            0.978547034831548
+          ],
+          "daily_amp_pred_over_obs": [
+            1.0772050367720003,
+            1.1880096116844734
+          ],
+          "peak_delay_h": [
+            -0.4808318340080246,
+            0.501494978498776
+          ]
+        }
+      }
+    },
+    "original_M1_balanced": {
+      "alpha": [
+        1.2398265596348273e-06,
+        7.313165600291707e-08
+      ],
+      "metrics": {
+        "train": {
+          "rmse_C": [
+            2.9986878725195387,
+            0.9426325255316328
+          ],
+          "bias_C": [
+            -2.8106939132893154,
+            -0.7467332087602632
+          ],
+          "balanced_MSE": 0.8300455360274762,
+          "correlation": [
+            0.9702730637683127,
+            0.8148985579323209
+          ],
+          "daily_amp_pred_over_obs": [
+            1.1463064792692892,
+            0.7435612626284617
+          ],
+          "peak_delay_h": [
+            -0.8506476865740036,
+            1.4563571730687783
+          ]
+        },
+        "Aug18_19": {
+          "rmse_C": [
+            3.1817459891586326,
+            1.2199008444979151
+          ],
+          "bias_C": [
+            -2.978376770690051,
+            -1.1748824654359955
+          ],
+          "balanced_MSE": 1.1863854961058793,
+          "correlation": [
+            0.9647940699913975,
+            0.9531557823973024
+          ],
+          "daily_amp_pred_over_obs": [
+            1.149518618156309,
+            0.7726786069653404
+          ],
+          "peak_delay_h": [
+            -0.9008830845527074,
+            0.9641180701555127
+          ]
+        },
+        "Aug20": {
+          "rmse_C": [
+            3.347208596732177,
+            1.1890824614702284
+          ],
+          "bias_C": [
+            -3.142043655435357,
+            -1.1396665517235445
+          ],
+          "balanced_MSE": 1.1926413599058747,
+          "correlation": [
+            0.97251390148756,
+            0.951846125067214
+          ],
+          "daily_amp_pred_over_obs": [
+            1.1877871638810604,
+            0.8000585220724737
+          ],
+          "peak_delay_h": [
+            -0.8259349742060225,
+            1.0109104679739496
+          ]
+        }
+      }
+    }
+  }
+}

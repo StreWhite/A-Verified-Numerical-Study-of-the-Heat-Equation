@@ -1,0 +1,13 @@
+\begin{table}[htbp]\centering\small
+\caption{Nonnegative box initial data, $N=99$, $h=0.01$, $T=0.005$, $\Delta t=rh^2$. Min/max over all snapshots; final adjacent strict sign changes. Reference: positivity and maximum principle.}\label{tab:nonsmooth}
+\begin{tabular}{lllll}\toprule
+Method & r & Min & Max & Changes \\
+\midrule
+FTCS & 0.4 & 0.00000 & 1.00000 & 0 \\
+BE & 1 & 0.00000 & 1.00000 & 0 \\
+BE & 5 & 0.00000 & 1.00000 & 0 \\
+BE & 50 & 0.00000 & 1.00000 & 0 \\
+CN & 1 & 0.00000 & 1.00000 & 0 \\
+CN & 5 & 0.00000 & 1.00000 & 0 \\
+CN & 50 & -0.50452 & 1.00000 & 2 \\
+\bottomrule\end{tabular}\end{table}

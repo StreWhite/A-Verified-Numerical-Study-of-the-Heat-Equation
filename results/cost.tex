@@ -1,0 +1,9 @@
+\begin{table}[htbp]\centering\small
+\caption{Matched-accuracy cost: smallest tested time-step count meeting $L^2_h\le10^{-4}$ at $N=127$, $T=0.1$; median of three wall-clock runs. Hardware-dependent.}\label{tab:cost}
+\begin{tabular}{lllll}\toprule
+Method & Steps & $L^2_h$ & Seconds & Node-steps \\
+\midrule
+FTCS & 3300 & 2.584e-05 & 0.014656 & 419100 \\
+BE & 1500 & 9.860e-05 & 0.033147 & 190500 \\
+CN & 20 & 3.974e-05 & 0.000466 & 2540 \\
+\bottomrule\end{tabular}\end{table}

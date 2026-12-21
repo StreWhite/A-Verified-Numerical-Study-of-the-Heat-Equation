@@ -1,0 +1,14 @@
+\begin{table}[htbp]\centering\small
+\caption{Isolated spatial refinement at fixed $\Delta t$ ($10^{-4}$ for CN, $10^{-7}$ for BE), $T=0.1$, exact sine reference; the temporal contribution lies below the spatial error.}\label{tab:spatial_fixed_dt}
+\begin{tabular}{llllll}\toprule
+Method & \(N\) & $\Delta t$ & $L^2_h$ & $L^\infty$ & Order \\
+\midrule
+CN & 15 & 1.0e-04 & 8.359e-04 & 1.182e-03 & -- \\
+CN & 31 & 1.0e-04 & 2.089e-04 & 2.954e-04 & 2.00 \\
+CN & 63 & 1.0e-04 & 5.221e-05 & 7.383e-05 & 2.00 \\
+CN & 127 & 1.0e-04 & 1.304e-05 & 1.844e-05 & 2.00 \\
+BE & 15 & 1.0e-07 & 8.360e-04 & 1.182e-03 & -- \\
+BE & 31 & 1.0e-07 & 2.091e-04 & 2.957e-04 & 2.00 \\
+BE & 63 & 1.0e-07 & 5.236e-05 & 7.405e-05 & 2.00 \\
+BE & 127 & 1.0e-07 & 1.319e-05 & 1.865e-05 & 1.99 \\
+\bottomrule\end{tabular}\end{table}

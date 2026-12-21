@@ -1,0 +1,10 @@
+\begin{table}[htbp]\centering\small
+\caption{FTCS temporal convergence at fixed $N=31$, $T=0.1$, against the exact semidiscrete sine-mode solution (spatial error excluded); $r\le 0.4$ throughout.}\label{tab:ftcs_temporal}
+\begin{tabular}{lllll}\toprule
+Method & Steps & $\Delta t$ & $L^2_h$ & Order \\
+\midrule
+FTCS & 256 & 0.000391 & 5.018e-04 & -- \\
+FTCS & 512 & 0.000195 & 2.507e-04 & 1.00 \\
+FTCS & 1024 & 0.000098 & 1.253e-04 & 1.00 \\
+FTCS & 2048 & 0.000049 & 6.264e-05 & 1.00 \\
+\bottomrule\end{tabular}\end{table}

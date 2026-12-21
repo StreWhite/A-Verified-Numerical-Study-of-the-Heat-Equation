@@ -1,0 +1,18 @@
+\begin{table}[htbp]\centering\small
+\caption{Spatial refinement for the sine solution at $T=0.1$; $\Delta t=0.15h^2$ to suppress time error. Errors use the exact continuous solution.}\label{tab:spatial}
+\begin{tabular}{llllll}\toprule
+Method & $N$ & $\Delta t$ & $L^2_h$ & $L^\infty$ & Order \\
+\midrule
+FTCS & 15 & 5.86e-04 & 8.542e-05 & 1.208e-04 & -- \\
+FTCS & 31 & 1.46e-04 & 2.101e-05 & 2.971e-05 & 2.02 \\
+FTCS & 63 & 3.66e-05 & 5.230e-06 & 7.397e-06 & 2.01 \\
+FTCS & 127 & 9.16e-06 & 1.306e-06 & 1.847e-06 & 2.00 \\
+BE & 15 & 5.86e-04 & 1.583e-03 & 2.238e-03 & -- \\
+BE & 31 & 1.46e-04 & 3.966e-04 & 5.609e-04 & 2.00 \\
+BE & 63 & 3.66e-05 & 9.922e-05 & 1.403e-04 & 2.00 \\
+BE & 127 & 9.16e-06 & 2.481e-05 & 3.508e-05 & 2.00 \\
+CN & 15 & 5.86e-04 & 8.352e-04 & 1.181e-03 & -- \\
+CN & 31 & 1.46e-04 & 2.089e-04 & 2.954e-04 & 2.00 \\
+CN & 63 & 3.66e-05 & 5.223e-05 & 7.386e-05 & 2.00 \\
+CN & 127 & 9.16e-06 & 1.306e-05 & 1.847e-05 & 2.00 \\
+\bottomrule\end{tabular}\end{table}

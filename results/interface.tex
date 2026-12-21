@@ -1,0 +1,14 @@
+\begin{table}[htbp]\centering\small
+\caption{Steady interface benchmark ($\kappa=1,4$, interface $x=1/2$), $h=1/(N+1)$; no time step. Exact piecewise linear reference, flux magnitude 1.6.}\label{tab:interface}
+\begin{tabular}{lllll}\toprule
+Average & N & $L_h^2$ & Order & Max flux error \\
+\midrule
+Arithmetic & 16 & 7.271e-03 & -- & 3.462e-02 \\
+Harmonic & 16 & 4.291e-16 & -- & 1.688e-14 \\
+Arithmetic & 32 & 3.711e-03 & 1.014 & 1.765e-02 \\
+Harmonic & 32 & 3.039e-15 & -- & 7.772e-14 \\
+Arithmetic & 64 & 1.875e-03 & 1.007 & 8.911e-03 \\
+Harmonic & 64 & 5.471e-15 & -- & 2.078e-13 \\
+Arithmetic & 128 & 9.421e-04 & 1.004 & 4.478e-03 \\
+Harmonic & 128 & 2.373e-14 & -- & 5.014e-13 \\
+\bottomrule\end{tabular}\end{table}

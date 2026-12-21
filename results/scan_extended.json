@@ -1,0 +1,39 @@
+{
+  "model": "post-hoc conditional boundary-transfer diagnostic",
+  "train": "2019-08-15..17",
+  "lag_selection": "2019-08-18..20",
+  "untouched_evaluation": "2019-08-21..31",
+  "layered_alpha_m2_s": [
+    5.321319805395602e-07,
+    5.9122365272025305e-08
+  ],
+  "4in": {
+    "lag_h": 2,
+    "coefficients_C": [
+      7.440221200028372,
+      0.7858306639838388,
+      0.01864886365582873
+    ],
+    "selection_rmse_C": 0.4844740125738912,
+    "test_M1_rmse_C": 3.0286202330134846,
+    "test_transfer_rmse_C": 0.5219284800873564
+  },
+  "8in": {
+    "lag_h": 6,
+    "coefficients_C": [
+      11.523137629373275,
+      0.21232267350272593,
+      0.36892192799467116
+    ],
+    "selection_rmse_C": 0.25187141604548613,
+    "test_M1_rmse_C": 1.2328969338394837,
+    "test_transfer_rmse_C": 0.46114963330384795
+  },
+  "observed_max_F": {
+    "2": 89,
+    "4": 92,
+    "8": 79,
+    "20": 69
+  },
+  "fraction_4in_above_both_boundaries_on_test": 0.8333333333333334
+}

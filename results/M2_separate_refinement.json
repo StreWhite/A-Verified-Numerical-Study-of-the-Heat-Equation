@@ -1,0 +1,18 @@
+{
+  "protocol": "Frozen M2 parameters; one numerical resolution changed at a time.",
+  "baseline": {
+    "intervals": 36,
+    "substeps_per_hour": 6
+  },
+  "space_only": {
+    "intervals": 72,
+    "substeps_per_hour": 6
+  },
+  "time_only": {
+    "intervals": 36,
+    "substeps_per_hour": 12
+  },
+  "space_only_max_sensor_change_C": 0.0287379252809572,
+  "time_only_max_sensor_change_C": 0.0015465363086875072,
+  "interpretation": "Sensitivity differences only; not rigorous error bounds or field validation."
+}

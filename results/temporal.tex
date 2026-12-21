@@ -1,0 +1,14 @@
+\begin{table}[htbp]\centering\small
+\caption{Temporal refinement at fixed $N=511$ and $T=0.1$, against the exact semidiscrete sine mode.}\label{tab:temporal}
+\begin{tabular}{lllll}\toprule
+Method & Steps & $\Delta t$ & $L^2_h$ & Order \\
+\midrule
+BE & 10 & 0.01000 & 1.233e-02 & -- \\
+BE & 20 & 0.00500 & 6.288e-03 & 0.97 \\
+BE & 40 & 0.00250 & 3.176e-03 & 0.99 \\
+BE & 80 & 0.00125 & 1.596e-03 & 0.99 \\
+CN & 10 & 0.01000 & 2.114e-04 & -- \\
+CN & 20 & 0.00500 & 5.280e-05 & 2.00 \\
+CN & 40 & 0.00250 & 1.320e-05 & 2.00 \\
+CN & 80 & 0.00125 & 3.299e-06 & 2.00 \\
+\bottomrule\end{tabular}\end{table}
