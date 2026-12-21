@@ -1,0 +1,1323 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,graphicx,booktabs,float,enumitem,array,tabularx}
+\usepackage{algorithm,algorithmic}
+\usepackage[hidelinks,hypertexnames=false]{hyperref}
+\setkeys{Gin}{draft=false}
+\usepackage{setspace}
+\setstretch{1.03}
+\setlength{\textfloatsep}{10pt}
+\setlength{\floatsep}{9pt}
+\setcounter{tocdepth}{2}
+\setlength{\emergencystretch}{2em}
+\graphicspath{{figures/}}
+\newcommand{\todo}[1]{\textbf{[TO COMPLETE: #1]}}
+
+\setlength{\parindent}{0pt}
+
+\begin{document}
+
+\begin{center}
+{\LARGE\bfseries A Verified Numerical Study of the Heat Equation:\\[0.18cm]
+Stability, Accuracy, and Soil Temperature Application\par}
+\vspace{0.35cm}
+{\large Project 3 (PDE Initial-Boundary Value Problems) Report\par}
+\vspace{0.45cm}
+{\large Team K\par}
+\vspace{0.25cm}
+{\small\ttfamily <Yiling Tian>, <2362445> (Project Manager)\par}
+{\small\ttfamily <Hang Yin>, <2362260> (Mathematical Theory)\par}
+{\small\ttfamily <Chuanwei Liu>, <2362826> (Algorithm Implementation)\par}
+{\small\ttfamily <Yuhan Guo>, <2361200> (Visualization \& Report)\par}
+{\small\ttfamily <YuDa Guo>, <2363232> (Testing \& Validation)\par}
+\vspace{0.25cm}
+{Department of Applied Mathematics\par}
+\vspace{0.12cm}
+{16 December 2026\par}
+\end{center}
+\vspace{0.25cm}
+
+\begin{abstract}
+Reliable heat-equation simulation requires separating numerical stability, convergence accuracy, physical fidelity, and adequacy of the underlying diffusion model. We compare forward-time centred-space (FTCS), backward Euler (BE), and Crank--Nicolson (CN) discretisations using analytic solutions, discrete eigenmodes, and a conservative flux formulation. Separated refinement confirms second-order spatial accuracy and first-, first-, and second-order temporal accuracy for FTCS, BE, and CN. High-frequency falsification resolves the finite-grid FTCS stability threshold and exposes bounded CN sign alternation and positivity loss despite spectral stability. A verified variable-coefficient extension gives second-order manufactured-solution convergence, discrete energy decay, and resistance-consistent harmonic averaging across a material interface. We then transfer the solver to measured Circleville soil temperatures, using the 2- and 20-inch histories as boundary inputs and the 4- and 8-inch records as interior targets. A two-layer inverse model reduces conditional-holdout RMSE but worsens diurnal attenuation and phase. With equal relative depth weights, continuous-depth M2 reduces 8-inch RMSE from 1.220 to 0.747 degrees Celsius on 18--19 August relative to M1, but its moisture-conductivity term is not identified and its evaluation dates are not independent. Numerical refinement is far smaller than the persistent field residual, while observed interior peaks violate the source-free model's maximum-principle envelope. A separate exploratory surface-driven M3 model uses measured air temperature and solar radiation, improving conditional near-surface fit but retaining a 4-inch peak shortfall. The archived 46-day export includes QC flags but does not constitute a newly independent M3 validation. Thus the numerical solver is verified, but the available data do not validate a unique physical soil model.
+\end{abstract}
+
+\tableofcontents
+\clearpage
+
+\section{Introduction and Motivation}
+
+\subsection{Problem Background and Governing Equation}
+Diffusion equations govern heat transport in engineered solids and natural soils. Classical finite-difference theory links consistency and stability to convergence for parabolic initial-boundary value problems (IBVPs) \cite{richtmyer,strikwerda,leveque,morton}. Among standard one-step integrators, the Crank--Nicolson (CN) method achieves second-order temporal accuracy \cite{crank1947}, whereas backward Euler (BE) provides stronger damping of stiff high-frequency components \cite{hundsdorfer,iserles}. Analysis of parabolic discretisations with rough or incompatible data further motivates distinguishing asymptotic convergence from short-time physical fidelity \cite{thomee,rannacher1984}.
+
+The present study is motivated by a central difficulty in scientific computing: when a numerical PDE solver is driven by measured field boundaries rather than analytical prescriptions, numerical artefacts can easily be conflated with structural inadequacies of the continuum model. Hourly soil-temperature records from the USDA Soil Climate Analysis Network (SCAN) \cite{scan} provide a concrete empirical testbed, and the corresponding regional soil survey \cite{soilreport} suggests a candidate layered horizon structure without supplying measured thermal diffusivities. Even a fully verified, convergent solver may fail to reproduce observed interior temperature peaks if the continuum assumptions are violated.
+
+To separate these questions cleanly, we first ask how stability, physical fidelity, and computational cost differ among explicit and implicit schemes for linear diffusion, and which conclusions survive when the diffusivity varies in space. As our verified core benchmark, we solve the nondimensional one-dimensional heat IBVP
+\begin{equation*}
+u_t = \kappa u_{xx}, \quad 0 < x < 1,\ t > 0, \qquad u(0,t)=u(1,t)=0, \quad u(x,0)=\sin(\pi x), \quad \kappa = 1.
+\end{equation*}
+Length is scaled by the rod length and time by the reference diffusion timescale. The initial and Dirichlet boundary data are compatible at both corners since $\sin(0)=\sin(\pi)=0$. Separation of variables yields the independent analytic oracle
+\begin{equation}\label{eq:exact}
+u(x,t) = e^{-\kappa\pi^2 t}\sin(\pi x).
+\end{equation}
+Our primary quantities of interest (QoIs) are the discrete solution at $T=0.1$, its $\ell^2_h$ and $\ell^\infty$ errors, its peak decay, and the modal response to deliberately high-frequency or nonsmooth initial data. Because the homogeneous heat equation is dissipative, nonnegative initial profiles remain nonnegative, extrema are bounded by the initial and boundary maxima, and the continuous energy satisfies $\frac{d}{dt}\bigl(\frac{1}{2}\int_0^1 u^2\,dx\bigr) = -\kappa\int_0^1 u_x^2\,dx \le 0$.
+
+\subsection{Research Hypotheses and Depth Extensions}
+We formulate three falsifiable numerical hypotheses grounded in discrete parabolic theory \cite{leveque,strikwerda,thomee}:
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+\item \textbf{H1 (FTCS spectral threshold):} FTCS loses stability once its nondimensional step ratio $r=\kappa\Delta t/h^2$ exceeds the exact finite-grid spectral threshold, and this transition can be falsified by exciting the highest discrete sine eigenmode rather than a smooth low mode.
+\item \textbf{H2 (Implicit stability versus fidelity):} BE and CN are unconditionally $\ell^2_h$-stable for the symmetric negative-definite diffusion matrix, yet only BE strongly damps stiff modes; CN can exhibit bounded sign alternation and positivity undershoot at large steps.
+\item \textbf{H3 (Conservative heterogeneous dissipation):} A flux-form discretisation of $u_t=(\kappa(x)u_x)_x$ with positive face diffusivities remains symmetric negative definite and dissipates discrete energy in the unforced homogeneous problem.
+\end{enumerate}
+
+Beyond the constant-coefficient core comparison, our extensions advance in three stages. First, constant $\kappa$ is replaced by spatially varying $\kappa(x)=1+x$ in conservative flux form and verified through a manufactured solution, unforced energy decay, and a variable-coefficient FTCS threshold scan. Second, harmonic and arithmetic face averages are compared across a discontinuous material interface. Third, the verified operator is transferred to a conditional hindcast of Circleville soil temperature. This field stage begins with constant M0 and two-layer M1 baselines, audits the M1 inverse calibration, and then tests an exploratory continuous-depth M2 material law with measured moisture as a prescribed input. The field extensions are evaluated by both residual and diurnal diagnostics, rather than by curve appearance alone.
+
+The remainder of the paper is organized as follows. Section~2 develops the spatial and temporal discretisations together with stability, positivity, energy, and convergence analyses. Section~3 states the algorithm and predeclared verification protocol. Section~4 presents the benchmark experiments. Section~5 introduces the USDA SCAN application, M0/M1 baselines, inverse audit, exploratory M2 extension, and secondary diagnostic comparisons, followed by a separately evaluated surface-forced M3 candidate. Sections~6--8 state the limitations, reproducibility contract, and conclusions.
+
+\section{Discretisation and Mathematical Analysis}
+
+\subsection{Grid, Spatial Consistency, and Discrete Eigenmodes}
+Let $x_i = ih$ ($i=1,\ldots,N$) denote $N$ interior grid points with uniform spacing $h=1/(N+1)$, and let $t_n = n\Delta t$ denote discrete time levels. We approximate $u(x_i,t_n)$ by $U_i^n$ and enforce homogeneous Dirichlet boundary values $U_0^n = U_{N+1}^n = 0$ at every step. The centred second-difference operator is
+\[
+(L_h U)_i = \kappa \frac{U_{i-1} - 2U_i + U_{i+1}}{h^2}, \qquad L_h = \frac{\kappa}{h^2}\operatorname{tridiag}(1,-2,1).
+\]
+For a sufficiently smooth solution $u$, symmetric Taylor expansions around $x_i$,
+\[
+u(x_i \pm h, t) = u_i \pm h u_x + \frac{h^2}{2}u_{xx} \pm \frac{h^3}{6}u_{xxx} + \frac{h^4}{24}u_{xxxx} + O(h^5),
+\]
+yield the second-order spatial consistency relation
+\[
+\frac{u(x_i-h)-2u_i+u(x_i+h)}{h^2} = u_{xx}(x_i) + \frac{h^2}{12}u_{xxxx}(x_i) + O(h^4).
+\]
+
+Because homogeneous Dirichlet boundaries break spatial periodicity, we use discrete matrix eigenmode analysis rather than unbounded Fourier symbols \cite{richtmyer,leveque}. Testing $v_i = \sin(i\theta)$ with $\sin((i-1)\theta)+\sin((i+1)\theta)=2\cos\theta\sin(i\theta)$ gives
+\[
+(L_h v)_i = \frac{2\kappa(\cos\theta - 1)}{h^2}v_i = -\frac{4\kappa}{h^2}\sin^2(\theta/2)\,v_i.
+\]
+The boundary conditions $v_0=v_{N+1}=0$ select $\theta_j = j\pi/(N+1)$ for $j=1,\ldots,N$, giving eigenvectors $v_i^{(j)}=\sin(ij\pi/(N+1))$ and strictly negative eigenvalues
+\[
+\lambda_j = -\frac{4\kappa}{h^2}\sin^2\!\left(\frac{j\pi}{2(N+1)}\right), \qquad j=1,\ldots,N.
+\]
+Hence $L_h$ is real symmetric negative definite, and its eigenvectors are orthogonal in the discrete inner product $\langle v,w\rangle_h = h\sum_{i=1}^N v_i w_i$, justifying mode-by-mode stability analysis.
+
+\subsection{Time-Stepping Schemes and Local Truncation Error}
+Integrating the semidiscrete system $U'(t)=L_h U(t)$ over one step $\Delta t$ yields three one-step schemes:
+\begin{align*}
+\text{FTCS:}\quad & U^{n+1} = (I + \Delta t L_h)U^n, \qquad r = \frac{\kappa \Delta t}{h^2},\\
+\text{BE:}\quad & (I - \Delta t L_h)U^{n+1} = U^n,\\
+\text{CN \cite{crank1947}:}\quad & \left(I - \tfrac{1}{2}\Delta t L_h\right)U^{n+1} = \left(I + \tfrac{1}{2}\Delta t L_h\right)U^n.
+\end{align*}
+Both implicit matrices are tridiagonal and strictly diagonally dominant for $\kappa,\Delta t>0$, so they are nonsingular and solved directly in $O(N)$ operations using SciPy's banded solver without iterative tolerances. Because all three methods are one-step schemes, no multistep start-up is needed; when $T/\Delta t$ is non-integral, the final step is explicitly shortened to hit $T$ exactly rather than silently shifting the output time.
+
+Expanding $u(t+\Delta t)=u(t)+\Delta t\,u_t(t)+\frac{1}{2}\Delta t^2 u_{tt}(t)+O(\Delta t^3)$ shows that inserting the smooth exact solution into FTCS or BE leaves a local one-step defect of size $O(\Delta t^2 + \Delta t h^2)$, corresponding to first-order global temporal accuracy. For CN, approximating $U(t+\Delta t)-U(t)=\int_t^{t+\Delta t}L_h U(s)\,ds$ by the trapezoidal rule produces a local temporal defect of $O(\Delta t^3)$ and global $O(\Delta t^2)$ temporal accuracy. Consequently, smooth-solution global errors scale as $O(h^2+\Delta t)$ for FTCS and BE and $O(h^2+\Delta t^2)$ for CN. Importantly, coupled refinement with $\Delta t \propto h^2$ can display second-order convergence in $h$ for all three methods, masking the first-order time accuracy of FTCS and BE; an isolated temporal refinement at fixed fine $N$ is therefore mandatory \cite{strikwerda,thomee}.
+
+\subsection{Spectral Stability, A-Stability, and L-Stability}
+Write $L_h = Q\Lambda Q^\top$ in an orthonormal eigenbasis with $z_j = \Delta t\lambda_j < 0$. Each scheme advances $U^{n+1} = B U^n$, where $B = Q\operatorname{diag}(G(z_j))Q^\top$ has amplification factors
+\[
+G_{\rm FTCS}(z_j) = 1 + z_j, \qquad G_{\rm BE}(z_j) = \frac{1}{1-z_j}, \qquad G_{\rm CN}(z_j) = \frac{1+z_j/2}{1-z_j/2}.
+\]
+Because $Q$ is orthogonal, $\|B\|_{2,h} = \max_{1\le j\le N}|G(z_j)|$.
+
+For BE, $0 < (1-z_j)^{-1} < 1$ for every $\Delta t>0$, so $\|B_{\rm BE}\|_{2,h} < 1$. For CN, $(1-z_j/2)^2 - (1+z_j/2)^2 = -2z_j > 0$, whence $|G_{\rm CN}(z_j)| < 1$ and $\|B_{\rm CN}\|_{2,h} < 1$ for every $\Delta t>0$. Thus both BE and CN are unconditionally $\ell^2_h$-stable for this symmetric negative-definite diffusion operator (a statement conditional on the operator, not an unrestricted claim for arbitrary nonlinear or nonsymmetric PDEs).
+
+Comparing scalar stability functions $R_{\rm BE}(z)=(1-z)^{-1}$ and $R_{\rm CN}(z)=(1+z/2)/(1-z/2)$ on $\Re z \le 0$ shows that both schemes are A-stable ($|R(z)|\le 1$). Along the negative real axis, however,
+\[
+\lim_{z\to-\infty} R_{\rm BE}(z) = 0, \qquad \lim_{z\to-\infty} R_{\rm CN}(z) = -1.
+\]
+BE is L-stable and strongly damps stiff high-frequency modes, whereas CN is not L-stable: stiff components remain bounded in magnitude but alternate in sign from step to step \cite{hundsdorfer,iserles}. This sign alternation is a fidelity and positivity defect rather than spectral instability.
+
+\subsection{Exact Finite-Grid FTCS Threshold and Discrete Maximum Principle}
+For FTCS, $g_j = 1 + z_j = 1 - 4r\sin^2\!\left(\frac{j\pi}{2(N+1)}\right) < 1$ automatically, so $|g_j|\le 1$ holds if and only if $g_j \ge -1$ for all $j=1,\ldots,N$. The most restrictive mode is the highest discrete sine mode $j=N$ with $\theta_{\max} = N\pi/(N+1)$, yielding the exact finite-grid $\ell^2_h$-stability threshold
+\begin{equation}\label{eq:threshold}
+r \le r_{\mathrm{crit}}(N) = \frac{1}{2\sin^2(\theta_{\max}/2)} = \frac{1}{2\cos^2\!\left(\frac{\pi}{2(N+1)}\right)}.
+\end{equation}
+For every finite $N$, $r_{\mathrm{crit}}(N) > 1/2$, while $r_{\mathrm{crit}}(N)\to 1/2$ as $N\to\infty$. Thus $r \le 1/2$ is the sharp mesh-independent sufficient bound (matching von Neumann analysis on periodic domains), whereas the slight finite-$N$ excess in \eqref{eq:threshold} must not be misinterpreted as a mesh-independent relaxation. Starting from $v^{(N)}$, the exact modal amplitude after $m$ steps is $a_m = g_N^m a_0$, so any $r > r_{\mathrm{crit}}(N)$ produces geometric amplification—an instability that a smooth $\sin(\pi x)$ initial profile would mask.
+
+Stability alone does not guarantee positivity. Writing FTCS as $U_i^{n+1} = rU_{i-1}^n + (1-2r)U_i^n + rU_{i+1}^n$, all three weights are nonnegative and sum to unity whenever $0 \le r \le 1/2$, enforcing a discrete maximum principle and positivity preservation. For $r > 1/2$ the centre weight becomes negative and this monotonicity proof fails. For BE, $I - \Delta t L_h$ is a strictly diagonally dominant M-matrix with nonnegative inverse, guaranteeing unconditional monotonicity. For CN, however, the explicit right-hand side $I+\frac{1}{2}\Delta t L_h$ develops negative diagonal entries whenever $r > 1$, so unconditional $\ell^2_h$ stability does not imply unconditional positivity \cite{hundsdorfer,morton}.
+
+\subsection{Global Error Bound and Convergence}
+Let $u_h(t)$ be the smooth exact solution restricted to the interior grid. It satisfies $u_h'(t) = L_h u_h(t) + \rho_h(t)$ with $\|\rho_h(t)\|_{2,h} \le C_s h^2$. Substituting $u_h(t_n)$ into a one-step scheme of temporal order $p$ produces a discrete defect $d^n$ satisfying $\|d^n\|_{2,h} \le \Delta t(C_s h^2 + C_t \Delta t^p)$ (for implicit schemes, obtained after applying the bounded resolvent). Linearity gives $e^{n+1} = B e^n - d^n$ for $e^n = U^n - u_h(t_n)$. Under $\ell^2_h$ stability $\|B\|_{2,h}\le 1$, induction yields
+\[
+\|e^n\|_{2,h} \le \|e^0\|_{2,h} + \sum_{k=0}^{n-1}\|d^k\|_{2,h} \le \|e^0\|_{2,h} + T(C_s h^2 + C_t \Delta t^p), \qquad t_n \le T.
+\]
+With exact initial sampling ($e^0=0$),
+\[
+\|U^n - u_h(t_n)\|_{2,h} \le C_T(h^2 + \Delta t^p), \qquad p=1 \text{ (FTCS, BE)},\quad p=2 \text{ (CN)}.
+\]
+For FTCS this bound requires \eqref{eq:threshold}; for BE and CN it holds unconditionally for the symmetric negative diffusion operator on finite time intervals and smooth data. In the forced variable-coefficient test below, trapezoidal quadrature of smooth forcing $f$ preserves the $O(\Delta t^3)$ local CN defect \cite{strikwerda,thomee}.
+
+\subsection{Conservative Variable-Coefficient Discretisation and Energy Decay}
+For spatially varying positive diffusivity $\kappa(x)>0$, translation invariance is lost and constant-coefficient Fourier symbols no longer apply. We instead discretise the conservative equation $u_t = (\kappa(x)u_x)_x + f$ using shared face fluxes $F_{i+1/2} = -\kappa_{i+1/2}(U_{i+1}-U_i)/h$:
+\begin{equation}\label{eq:flux}
+(L_h^\kappa U)_i = -\frac{F_{i+1/2}-F_{i-1/2}}{h} = \frac{\kappa_{i+1/2}(U_{i+1}-U_i) - \kappa_{i-1/2}(U_i-U_{i-1})}{h^2}.
+\end{equation}
+Internal fluxes cancel pairwise across cells, enforcing discrete flux conservation.
+
+\paragraph{Second-order face accuracy for smooth $\kappa(x)$.}
+For smooth $\kappa(x)$ (in particular $\kappa(x)=1+x$) with exact midpoint evaluation $\kappa_{i+1/2}=\kappa(x_i+h/2)$, symmetric Taylor expansions around $x_{i+1/2}$ give
+\[
+\frac{u(x_{i+1})-u(x_i)}{h} = u_x(x_{i+1/2}) + \frac{h^2}{24}u_{xxx}(x_{i+1/2}) + O(h^4).
+\]
+Setting $q = \kappa u_x$ and $a = \kappa u_{xxx}$, differencing the midpoint fluxes yields
+\[
+(L_h^\kappa u)_i = \frac{q(x_i+h/2)-q(x_i-h/2)}{h} + \frac{h^2}{24}\frac{a(x_i+h/2)-a(x_i-h/2)}{h} + O(h^4) = (\kappa u_x)_x(x_i) + O(h^2).
+\]
+This derivation requires smoothness across faces and does not guarantee $O(h^2)$ accuracy across discontinuous material jumps. At a sharp interface where temperature and physical flux are continuous while $u_x$ jumps, series thermal resistance dictates harmonic face averaging rather than arithmetic averaging \cite{leveque,morton}.
+
+\paragraph{Discrete energy dissipation and stability pathway.}
+With homogeneous Dirichlet boundaries ($U_0=U_{N+1}=0$), discrete summation by parts gives
+\[
+\langle U, L_h^\kappa U\rangle_h = h\sum_{i=1}^N U_i (L_h^\kappa U)_i = -\frac{1}{h}\sum_{i=0}^N \kappa_{i+1/2}(U_{i+1}-U_i)^2 \le 0.
+\]
+Hence $L_h^\kappa$ is symmetric negative definite whenever $\kappa_{i+1/2}>0$. For unforced BE ($U^{n+1}-U^n = \Delta t L_h^\kappa U^{n+1}$), testing against $U^{n+1}$ and applying $2\langle a-b,a\rangle_h = \|a\|_h^2 - \|b\|_h^2 + \|a-b\|_h^2$ yields
+\[
+\|U^{n+1}\|_h^2 - \|U^n\|_h^2 + \|U^{n+1}-U^n\|_h^2 = 2\Delta t\langle U^{n+1}, L_h^\kappa U^{n+1}\rangle_h \le 0.
+\]
+For unforced CN with midpoint state $M = (U^{n+1}+U^n)/2$, testing $U^{n+1}-U^n = \Delta t L_h^\kappa M$ against $M$ gives
+\[
+\frac{1}{2}\bigl(\|U^{n+1}\|_h^2 - \|U^n\|_h^2\bigr) = \Delta t\langle M, L_h^\kappa M\rangle_h \le 0.
+\]
+Both implicit schemes therefore dissipate discrete $\ell^2_h$ energy monotonically for unforced heterogeneous diffusion (this proof does not assert positivity for CN, nor energy decay under nonzero forcing or boundary loading). For explicit FTCS with variable $\kappa(x)$, Gershgorin's theorem bounds the spectral radius by $\rho(L_h^\kappa) \le 4\kappa_{\max}/h^2$, giving the sufficient stability bound $\Delta t \le h^2/(2\kappa_{\max})$ alongside the exact finite-grid limit $\Delta t_c = 2/\rho(L_h^\kappa)$.
+
+For manufactured-solution verification on $\kappa(x)=1+x$, we prescribe $u_\star(x,t)=e^{-t}\sin(\pi x)$, which requires the source term
+\[
+f(x,t) = e^{-t}\bigl[-\sin(\pi x) - \pi\cos(\pi x) + (1+x)\pi^2\sin(\pi x)\bigr].
+\]
+We keep consistency verification (forced manufactured test) strictly separate from dissipativity verification (unforced energy test).
+
+\section{Implementation, Algorithm, and Verification Design}
+
+\subsection{Unified Conservative $\theta$-Method Algorithm}
+All three time integrators for both the homogeneous benchmarks and the time-dependent boundary soil application are unified in the conservative $\theta$-method ($\theta=0$ for FTCS, $\theta=1$ for BE, $\theta=1/2$ for CN):
+\begin{equation}\label{eq:theta}
+(I - \theta\Delta t L_h^\kappa)U^{n+1} = \bigl(I + (1-\theta)\Delta t L_h^\kappa\bigr)U^n + \Delta t\bigl[(1-\theta)s^n + \theta s^{n+1}\bigr],
+\end{equation}
+where $L_h^\kappa$ is the tridiagonal flux operator \eqref{eq:flux} and $s^n = f^n + b^n$ combines interior forcing $f_i^n = f(x_i,t_n)$ with inhomogeneous Dirichlet boundary contributions $b_1^n = \kappa_{1/2}g_L(t_n)/h^2$, $b_N^n = \kappa_{N+1/2}g_R(t_n)/h^2$ (and $b_i^n=0$ for $1<i<N$). Algorithm~\ref{alg:theta} summarises the exact computational workflow implemented in \texttt{code/heat.py} and transferred to the soil column in Section~5.
+
+\begin{algorithm}[htbp]
+\caption{Conservative $\theta$-method solver for 1D diffusion with optional forcing and time-dependent Dirichlet boundaries.}\label{alg:theta}
+\begin{algorithmic}[1]
+\REQUIRE Interior node count $N$, domain $[x_L,x_R]$, final time $T$, target step $\Delta t_{\mathrm{target}}$, scheme weight $\theta\in\{0,\tfrac{1}{2},1\}$, face diffusivities $\{\kappa_{i+1/2}\}_{i=0}^N$, initial vector $U^0$, boundary histories $g_L(t),g_R(t)$, forcing $f(x,t)$.
+\ENSURE Interior approximation $U(T)$ at $t = T$.
+\STATE $h \leftarrow (x_R - x_L)/(N+1)$
+\STATE Assemble tridiagonal operator $L_h^\kappa$ from $\{\kappa_{i+1/2}\}$ via \eqref{eq:flux}
+\STATE $t \leftarrow 0$, \quad $U \leftarrow U^0$
+\WHILE{$t < T$}
+    \STATE $\Delta t \leftarrow \min(\Delta t_{\mathrm{target}},\, T - t)$ \COMMENT{Explicit final-step truncation to hit $T$ exactly}
+    \STATE $t_{\mathrm{next}} \leftarrow t + \Delta t$
+    \STATE Compute $s^n \leftarrow f(\cdot, t) + b(t)$ and $s^{n+1} \leftarrow f(\cdot, t_{\mathrm{next}}) + b(t_{\mathrm{next}})$
+    \STATE $r_{\mathrm{rhs}} \leftarrow \bigl(I + (1-\theta)\Delta t L_h^\kappa\bigr)U + \Delta t\bigl[(1-\theta)s^n + \theta s^{n+1}\bigr]$
+    \IF{$\theta = 0$}
+        \STATE $U \leftarrow r_{\mathrm{rhs}}$ \COMMENT{Explicit FTCS update}
+    \ELSE
+        \STATE Assemble banded matrix $A \leftarrow I - \theta\Delta t L_h^\kappa$
+        \STATE Solve $A U_{\mathrm{next}} = r_{\mathrm{rhs}}$ via direct banded tridiagonal solver
+        \STATE $U \leftarrow U_{\mathrm{next}}$
+    \ENDIF
+    \STATE $t \leftarrow t_{\mathrm{next}}$
+\ENDWHILE
+\RETURN $U$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Reference Oracles, Error Norms, and Refinement Protocol}
+For the constant-coefficient core benchmark, the analytic solution \eqref{eq:exact} serves as an independent continuous oracle. For isolated temporal convergence, initializing the semidiscrete ODE system in the fundamental discrete sine eigenmode $v^{(1)}$ yields the exact semidiscrete oracle $U_{\mathrm{ref}}(T) = e^{\lambda_1 T}v^{(1)}$ (where $\lambda_1 < 0$ is the corresponding spatial-operator eigenvalue), completely eliminating spatial discretization error contamination. At the final time $T$, letting $e_j = U_j(T) - u_{\mathrm{ref},j}(T)$ denote the nodal error at the interior nodes $j=1,\dots,N$ (with $u_{\mathrm{ref},j}(T) = u(x_j,T)$ for the continuous benchmark and $u_{\mathrm{ref},j}(T) = e^{\lambda_1 T}v_j^{(1)}$ for the isolated temporal test), we report the mesh-scaled discrete $L^2$ norm and the discrete maximum norm:
+\[
+\|e\|_{2,h} = \left(h\sum_{j=1}^N |e_j|^2\right)^{1/2}, \qquad \|e\|_\infty = \max_{1\le j\le N}|e_j|.
+\]
+Across successive refinements of a step size $s \in \{h, \Delta t\}$, the empirical convergence order is computed via the general log-ratio formula
+\[
+p = \frac{\log(E_{\text{coarse}}/E_{\text{fine}})}{\log(s_{\text{coarse}}/s_{\text{fine}})},
+\]
+which reduces to $p = \log_2(E_{\text{coarse}}/E_{\text{fine}})$ whenever $s$ is halved exactly.
+Our verification design separates coupled from isolated error regimes:
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+\item \textbf{Spatial refinement:} Fix $T=0.1$. First run joint refinement with $\Delta t = 0.15h^2$ (FTCS, BE, CN) and $r=0.4$ (FTCS) to examine coupled scaling and leading-error cancellation; then fix $\Delta t = 10^{-4}$ for CN to isolate pure spatial error.
+\item \textbf{Temporal refinement:} Fix fine grids ($N=511$ for BE and CN; $N=31$ with $r\le 0.4$ for FTCS) and halve $\Delta t$ against the exact semidiscrete mode oracle.
+\item \textbf{High-mode and nonsmooth falsifiers:} Initialise on $v^{(N)} = \sin(N\pi x)$ ($N=99$) to probe the FTCS threshold \eqref{eq:threshold} and CN's alternating factor at $r=5$; complement with one-step eigenvector projections and a nonnegative box profile to test physical-space positivity independently.
+\item \textbf{Matched-accuracy cost:} Fix $N=127$ and $T=0.1$, search a predeclared step-count grid for $\|e\|_{2,h} \le 10^{-4}$, and record the median wall-clock time across three repetitions after warm-up (interpreted strictly as hardware-dependent).
+\end{itemize}
+
+\subsection{Predeclared Verification Matrix}
+Table~\ref{tab:verification} specifies the oracle, controls, and falsification criterion for each benchmark before interpreting numerical outputs.
+
+\begin{table}[htbp]\centering\footnotesize\setlength{\tabcolsep}{3pt}
+\caption{Predeclared numerical verification plan, identifying for each experiment the reference, fixed quantities and potential falsifier.}\label{tab:verification}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{2.9cm}>{\raggedright\arraybackslash}X}
+\toprule
+Experiment & Reference and controls & Acceptance criterion or falsifier\\
+\midrule
+Smooth accuracy & Exact continuous or semidiscrete sine mode; fixed $T=0.1$ & Errors decrease under separated refinement with observed orders matching truncation theory before reaching any error floor.\\
+FTCS stability & Exact discrete eigenvalue $\lambda_N$; fixed $N$ & High-mode amplitude decays below and grows above $r_{\mathrm{crit}}(N)$ in \eqref{eq:threshold}.\\
+CN stiff mode & Rational factor $G_{\rm CN}(z_N)$; nonnegative box profile & Modal coefficient alternates sign while $|G_{\rm CN}|\le 1$; box data expose nonphysical undershoot at large $r$.\\
+Variable diffusion & Manufactured exact solution; unforced energy; steady interface & Second-order smooth spatial error; nonincreasing unforced energy; roundoff-exact aligned harmonic interface.\\
+Matched cost & Common tolerance $\|e\|_{2,h}\le 10^{-4}$; fixed $N=127$ and host & Report measured median runtime and node-steps for qualifying candidates; avoid conflating step count with universal speed.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Numerical Experiments}
+
+\subsection{Experimental Setup and Traceability}
+The original benchmark timing results were generated in Python 3.13.5 using NumPy 2.3.5, SciPy 1.17.0, and Matplotlib 3.10.8 on an AMD EPYC 9V74 Linux host with \texttt{OPENBLAS\_NUM\_THREADS=1}. The reproducibility rerun used Python 3.12.16 on AMD EPYC 9V74 with the same NumPy, SciPy, and Matplotlib versions; new wall-clock times reflect that host. Implicit linear systems use direct banded tridiagonal solves (Algorithm~\ref{alg:theta}), so no iterative linear-solver stopping tolerance is involved. In matched-accuracy timing tests, configurations are accepted when $\|e\|_{2,h}\le 10^{-4}$, and runtimes are medians of three runs following a warm-up; all timings are host-dependent rather than machine-independent complexity rankings. Specific mesh sizes, step counts, and references are stated with each experiment.
+
+Every reported claim is traceable to saved machine-readable records in \texttt{results/results.csv}, figures in \texttt{figures/}, and scripts \texttt{code/run\_core.py} and \texttt{code/extra\_figures.py}, as indexed in Table~\ref{tab:evidence_map}.
+
+\begin{table}[htbp]\centering\scriptsize\setlength{\tabcolsep}{3pt}
+\caption{Traceability of numerical claims to the reported evidence and reproducible files.}\label{tab:evidence_map}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.0cm}}
+\toprule
+Claim / test & Evidence in Section~4 & CSV field / script\\
+\midrule
+Spatial and temporal order & Tables~\ref{tab:spatial}, \ref{tab:spatial_fixed_dt}, \ref{tab:ftcs_r04}, \ref{tab:temporal}, \ref{tab:ftcs_temporal}; Figures~\ref{fig:spaceplot}, \ref{fig:timeplot} & \texttt{spatial}, \texttt{isolated-spatial}, \texttt{temporal}, \texttt{ftcs-temporal}\\
+FTCS stability threshold & Tables~\ref{tab:stability}, \ref{tab:fine_threshold}; Figures~\ref{fig:sweep}, \ref{fig:amplification}, \ref{fig:fine} & \texttt{stability-sweep}; \texttt{stress()}\\
+CN stiff-mode fidelity & Tables~\ref{tab:fidelity}, \ref{tab:nonsmooth}; Figures~\ref{fig:cnplot}, \ref{fig:nonsmooth} & \texttt{cn\_value.tex}; \texttt{stress()}\\
+Variable \& interface $\kappa$ & Tables~\ref{tab:variable}, \ref{tab:variable_threshold}, \ref{tab:interface}; Figures~\ref{fig:energyplot}, \ref{fig:varthreshold}, \ref{fig:interface} & \texttt{variable-kappa}; \texttt{variable()}\\
+Matched-accuracy cost & Table~\ref{tab:cost}; Figure~\ref{fig:errorhistory} & \texttt{cost}; \texttt{cost()}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Spatial Convergence: Coupled Versus Isolated Refinement}
+Table~\ref{tab:spatial} reports joint refinement at $T=0.1$ with $\Delta t = 0.15h^2$ ($r=0.15$, well inside the FTCS stability limit). All three schemes exhibit second-order decay as $N$ doubles, confirming that tying $\Delta t \propto h^2$ collapses the first-order time error of FTCS and BE into the $O(h^2)$ spatial scale; hence Table~\ref{tab:spatial} alone cannot isolate spatial order. To separate spatial error cleanly, Table~\ref{tab:spatial_fixed_dt} and Figure~\ref{fig:spaceplot} refine $N$ using CN at fixed $\Delta t = 10^{-4}$, recovering a fourfold error reduction per halving. The table additionally uses BE at fixed $\Delta t=10^{-7}$ to suppress its first-order temporal contribution; its final observed order is $1.99$, compared with $2.00$ for CN. The figure shows CN only.
+
+\begin{table}[htbp]\centering\small
+\caption{Spatial refinement for the sine solution at $T=0.1$; $\Delta t=0.15h^2$ to suppress time error. Errors use the exact continuous solution.}\label{tab:spatial}
+\begin{tabular}{llllll}\toprule
+Method & $N$ & $\Delta t$ & $L^2_h$ & $L^\infty$ & Order \\
+\midrule
+FTCS & 15 & 5.86e-04 & 8.542e-05 & 1.208e-04 & -- \\
+FTCS & 31 & 1.46e-04 & 2.101e-05 & 2.971e-05 & 2.02 \\
+FTCS & 63 & 3.66e-05 & 5.230e-06 & 7.397e-06 & 2.01 \\
+FTCS & 127 & 9.16e-06 & 1.306e-06 & 1.847e-06 & 2.00 \\
+BE & 15 & 5.86e-04 & 1.583e-03 & 2.238e-03 & -- \\
+BE & 31 & 1.46e-04 & 3.966e-04 & 5.609e-04 & 2.00 \\
+BE & 63 & 3.66e-05 & 9.922e-05 & 1.403e-04 & 2.00 \\
+BE & 127 & 9.16e-06 & 2.481e-05 & 3.508e-05 & 2.00 \\
+CN & 15 & 5.86e-04 & 8.352e-04 & 1.181e-03 & -- \\
+CN & 31 & 1.46e-04 & 2.089e-04 & 2.954e-04 & 2.00 \\
+CN & 63 & 3.66e-05 & 5.223e-05 & 7.386e-05 & 2.00 \\
+CN & 127 & 9.16e-06 & 1.306e-05 & 1.847e-05 & 2.00 \\
+\bottomrule\end{tabular}\end{table}
+
+\begin{table}[htbp]\centering\small
+\caption{Isolated spatial refinement at fixed $\Delta t$ ($10^{-4}$ for CN, $10^{-7}$ for BE), $T=0.1$, exact sine reference; the temporal contribution lies below the spatial error.}\label{tab:spatial_fixed_dt}
+\begin{tabular}{llllll}\toprule
+Method & \(N\) & $\Delta t$ & $L^2_h$ & $L^\infty$ & Order \\
+\midrule
+CN & 15 & 1.0e-04 & 8.359e-04 & 1.182e-03 & -- \\
+CN & 31 & 1.0e-04 & 2.089e-04 & 2.954e-04 & 2.00 \\
+CN & 63 & 1.0e-04 & 5.221e-05 & 7.383e-05 & 2.00 \\
+CN & 127 & 1.0e-04 & 1.304e-05 & 1.844e-05 & 2.00 \\
+BE & 15 & 1.0e-07 & 8.360e-04 & 1.182e-03 & -- \\
+BE & 31 & 1.0e-07 & 2.091e-04 & 2.957e-04 & 2.00 \\
+BE & 63 & 1.0e-07 & 5.236e-05 & 7.405e-05 & 2.00 \\
+BE & 127 & 1.0e-07 & 1.319e-05 & 1.865e-05 & 1.99 \\
+\bottomrule\end{tabular}\end{table}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.62\linewidth]{spatial_convergence.png}
+\caption{Isolated CN spatial refinement against the exact sine solution at $T=0.1$ with fixed $\Delta t=10^{-4}$. Agreement with the slope-two guide confirms the predicted second-order spatial error before temporal contamination becomes dominant.}\label{fig:spaceplot}
+\end{figure}
+
+Notably, FTCS appears roughly ten times more accurate than CN in Table~\ref{tab:spatial}. This is an artefact of leading-term cancellation rather than general superiority: expanding FTCS yields the modified equation
+\[
+u_t = \kappa u_{xx} + \frac{\kappa h^2}{12}(1 - 6r)u_{xxxx} + O(h^4),
+\]
+whose leading truncation term vanishes identically at $r=1/6 \approx 0.167$, right next to $r=0.15$. Shifting to $r=0.4$ in Table~\ref{tab:ftcs_r04} removes this accidental cancellation: the FTCS error rises by over an order of magnitude while retaining clean second-order joint scaling.
+
+\begin{table}[htbp]\centering\small
+\caption{FTCS joint refinement at $r=0.4$, $h=1/(N+1)$, $T=0.1$, continuous sine reference.}\label{tab:ftcs_r04}
+\begin{tabular}{llll}\toprule
+N & $\Delta t$ & $L_h^2$ & Order \\
+\midrule
+15 & 1.563e-03 & 1.1762e-03 & -- \\
+31 & 3.906e-04 & 2.9287e-04 & 2.006 \\
+63 & 9.766e-05 & 7.3145e-05 & 2.001 \\
+127 & 2.441e-05 & 1.8282e-05 & 2.000 \\
+\bottomrule\end{tabular}\end{table}
+
+\subsection{Temporal Convergence Against the Semidiscrete Oracle}
+To isolate temporal truncation error without spatial contamination, Tables~\ref{tab:temporal} and \ref{tab:ftcs_temporal} measure errors against the exact semidiscrete sine mode $e^{\lambda_1 T}v^{(1)}$ at $T=0.1$. Table~\ref{tab:temporal} and Figure~\ref{fig:timeplot} ($N=511$) confirm that halving $\Delta t$ halves the BE error (order $0.97\text{--}0.99$) and quarters the CN error (order $2.00$). Table~\ref{tab:ftcs_temporal} ($N=31$, $r\le 0.4$) independently confirms first-order temporal accuracy ($1.00$) for FTCS.
+
+Using the semidiscrete oracle also resolves a subtle diagnostic anomaly: in preliminary continuous-reference tests, CN displayed an inflated apparent order of $2.32$ because the discrete eigenvalue $\lambda_1$ is slightly less negative than $-\pi^2$ (positive spatial amplitude error) while CN slightly underestimates semidiscrete amplitude (negative temporal error), causing partial error cancellation. Measuring directly against $e^{\lambda_1 T}v^{(1)}$ removes this spatial floor and recovers the exact theoretical order $2.00$.
+
+\begin{table}[htbp]\centering\small
+\caption{Temporal refinement at fixed $N=511$ and $T=0.1$, against the exact semidiscrete sine mode.}\label{tab:temporal}
+\begin{tabular}{lllll}\toprule
+Method & Steps & $\Delta t$ & $L^2_h$ & Order \\
+\midrule
+BE & 10 & 0.01000 & 1.233e-02 & -- \\
+BE & 20 & 0.00500 & 6.288e-03 & 0.97 \\
+BE & 40 & 0.00250 & 3.176e-03 & 0.99 \\
+BE & 80 & 0.00125 & 1.596e-03 & 0.99 \\
+CN & 10 & 0.01000 & 2.114e-04 & -- \\
+CN & 20 & 0.00500 & 5.280e-05 & 2.00 \\
+CN & 40 & 0.00250 & 1.320e-05 & 2.00 \\
+CN & 80 & 0.00125 & 3.299e-06 & 2.00 \\
+\bottomrule\end{tabular}\end{table}
+
+\begin{table}[htbp]\centering\small
+\caption{FTCS temporal convergence at fixed $N=31$, $T=0.1$, against the exact semidiscrete sine-mode solution (spatial error excluded); $r\le 0.4$ throughout.}\label{tab:ftcs_temporal}
+\begin{tabular}{lllll}\toprule
+Method & Steps & $\Delta t$ & $L^2_h$ & Order \\
+\midrule
+FTCS & 256 & 0.000391 & 5.018e-04 & -- \\
+FTCS & 512 & 0.000195 & 2.507e-04 & 1.00 \\
+FTCS & 1024 & 0.000098 & 1.253e-04 & 1.00 \\
+FTCS & 2048 & 0.000049 & 6.264e-05 & 1.00 \\
+\bottomrule\end{tabular}\end{table}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.62\linewidth]{temporal_convergence.png}
+\caption{Isolated BE and CN temporal refinement against the exact semidiscrete sine-mode solution at fixed $N=511$ and $T=0.1$. The slopes distinguish first-order BE from second-order CN without spatial-error contamination.}\label{fig:timeplot}
+\end{figure}
+
+\subsection{FTCS Stability Boundary and High-Frequency Falsification}
+Because a smooth lowest-mode initial condition remains bounded even slightly above $r=1/2$, we test Hypothesis~H1 by initialising FTCS on the highest discrete sine mode $\sin(99\pi x)$ at $N=99$ ($T=0.02$). Table~\ref{tab:stability} and Figure~\ref{fig:sweep} reveal an abrupt transition: amplitudes decay to $3.236\times 10^{-8}$ at $r=0.49$ and $8.208\times 10^{-1}$ at $r=0.50$, yet explode to $2.674\times 10^{6}$ at $r=0.51$ and $7.960\times 10^{47}$ at $r=0.60$. Figure~\ref{fig:amplification} further confirms that the measured signed one-step modal multipliers track the theoretical curves $G_{\rm FTCS}$, $G_{\rm BE}$, and $G_{\rm CN}$ closely across $r$.
+
+\begin{table}[htbp]\centering\small
+\caption{FTCS high-mode falsification test, $N=99$, $T=0.02$, initial datum $\sin(99\pi x)$; the exact mode decays rapidly.}\label{tab:stability}
+\begin{tabular}{lll}\toprule
+$r$ & Final max amplitude & Outcome \\
+\midrule
+0.49 & 3.236e-08 & decayed \\
+0.50 & 8.208e-01 & decayed \\
+0.51 & 2.674e+06 & amplified \\
+0.60 & 7.960e+47 & amplified \\
+\bottomrule\end{tabular}\end{table}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.62\linewidth]{stability_sweep.png}
+\caption{FTCS highest-mode stability sweep for $N=99$ and $T=0.02$. Final modal amplitude changes from decay to growth near the predicted finite-grid threshold, providing a numerical test capable of contradicting the stability analysis.}\label{fig:sweep}
+\end{figure}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.62\linewidth]{amplification_validation.png}
+\caption{FTCS, BE and CN at $N=99$, $h=0.01$, $T=\Delta t=rh^2$. Agreement between the measured highest-mode projection and the exact discrete multiplier checks both the magnitude and sign of each one-step update.}\label{fig:amplification}
+\end{figure}
+
+To resolve the finite-grid threshold \eqref{eq:threshold} without long-time roundoff contamination, Table~\ref{tab:fine_threshold} and Figure~\ref{fig:fine} measure the single-step modal projection across $N\in\{9,15,99\}$. On every grid, $|g_N|$ crosses unity at the exact predicted $r_c = r_{\mathrm{crit}}(N)$, taking values $0.960000$, $1.000000$, and $1.040000$ at $0.98\,r_c$, $r_c$, and $1.02\,r_c$, respectively, while illustrating how $r_c$ converges toward $1/2$ as $N$ grows.
+
+\begin{table}[htbp]\centering\small
+\caption{FTCS highest-mode one-step projection, $h=1/(N+1)$, $T=\Delta t=rh^2$; reference $|1+\lambda_N\Delta t|$.}\label{tab:fine_threshold}
+\begin{tabular}{lllll}\toprule
+N & $r_c$ & 0.98 rc & rc & 1.02 rc \\
+\midrule
+9 & 0.51254282 & 0.960000 & 1.000000 & 1.040000 \\
+15 & 0.50485028 & 0.960000 & 1.000000 & 1.040000 \\
+99 & 0.50012339 & 0.960000 & 1.000000 & 1.040000 \\
+\bottomrule\end{tabular}\end{table}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.72\linewidth]{fine_threshold.png}
+\caption{FTCS highest-mode test with $N=9,15,99$, $h=1/(N+1)$ and $T=\Delta t=rh^2$. The crossing of $|G|=1$ approaches $r=1/2$ as the grid is refined, explaining why a coarse grid can tolerate a slightly larger step.}\label{fig:fine}
+\end{figure}
+
+\subsection{Modal Fidelity, Bounded CN Oscillation, and Positivity}
+On the smooth sine mode ($N=63$, $r=0.35$, $T=0.1$), Table~\ref{tab:fidelity} shows that all three schemes closely preserve physical peak decay (with CN achieving the smallest $L^2_h$ error of $5.221\times 10^{-5}$). In sharp contrast, initialising CN on the highest discrete mode at $N=99$ and $r=5$ (Figure~\ref{fig:cnplot}) exposes persistent step-to-step sign alternation while the amplitude envelope decays slowly rather than growing. The measured first-step multiplier is $-0.818141$, matching $G_{\rm CN}(z_N) = (1+\lambda_N\Delta t/2)/(1-\lambda_N\Delta t/2)$ identically.
+
+\begin{table}[htbp]\centering\small
+\caption{Fidelity of three schemes, $N=63$, $\Delta t=0.35h^2$, $T=0.1$; exact sine decay is the reference.}\label{tab:fidelity}
+\begin{tabular}{llll}\toprule
+Method & $L^2_h$ & $L^\infty$ & Max $u$ \\
+\midrule
+FTCS & 5.745e-05 & 8.124e-05 & 0.37263 \\
+BE & 1.618e-04 & 2.289e-04 & 0.37294 \\
+CN & 5.221e-05 & 7.384e-05 & 0.37278 \\
+\bottomrule\end{tabular}\end{table}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.62\linewidth]{cn_oscillation.png}
+\caption{CN projection onto the highest discrete mode for $N=99$ and $r=5$. Alternating sign with bounded magnitude verifies the predicted stiff-mode fidelity defect: this is oscillation, not spectral instability.}\label{fig:cnplot}
+\end{figure}
+
+To verify physical-space positivity independently of modal projections, we evolve a narrow nonnegative box profile at $N=99$ ($h=0.01$, $T=0.005$) across $r\in\{0.4,1,5,50\}$. Table~\ref{tab:nonsmooth} and Figure~\ref{fig:nonsmooth} show that FTCS ($r=0.4$) and BE (up to $r=50$) strictly preserve $0 \le U_i^n \le 1$ with zero adjacent sign changes. CN remains nonnegative at $r=1$ and $5$ for this profile, but produces a pronounced nonphysical undershoot of $-0.50452$ and $2$ strict sign changes at $r=50$. This directly confirms Hypothesis~H2: CN's undershoot is a positivity/fidelity failure of a non-L-stable scheme, not spectral instability.
+
+\begin{table}[htbp]\centering\small
+\caption{Nonnegative box initial data, $N=99$, $h=0.01$, $T=0.005$, $\Delta t=rh^2$. Min/max over all snapshots; final adjacent strict sign changes. Reference: positivity and maximum principle.}\label{tab:nonsmooth}
+\begin{tabular}{lllll}\toprule
+Method & r & Min & Max & Changes \\
+\midrule
+FTCS & 0.4 & 0.00000 & 1.00000 & 0 \\
+BE & 1 & 0.00000 & 1.00000 & 0 \\
+BE & 5 & 0.00000 & 1.00000 & 0 \\
+BE & 50 & 0.00000 & 1.00000 & 0 \\
+CN & 1 & 0.00000 & 1.00000 & 0 \\
+CN & 5 & 0.00000 & 1.00000 & 0 \\
+CN & 50 & -0.50452 & 1.00000 & 2 \\
+\bottomrule\end{tabular}\end{table}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.72\linewidth]{nonsmooth.png}
+\caption{FTCS, BE and CN profiles from a nonnegative box at $N=99$, $h=0.01$, $\Delta t=rh^2$ and $T=0.005$. The CN undershoot at $r=50$ violates the lower bound of zero even though the modal stability bound holds.}\label{fig:nonsmooth}
+\end{figure}
+
+\subsection{Variable Diffusivity: Accuracy, Energy Decay, and Stability Limit}
+We now test the conservative flux operator \eqref{eq:flux} for $\kappa(x)=1+x$. Table~\ref{tab:variable} evaluates the forced manufactured-solution benchmark ($u_\star=e^{-t}\sin(\pi x)$, $T=0.1$, $\Delta t\approx 0.1h^2$), confirming clean second-order convergence ($2.00$) across $N=31$ to $255$. Independently, Figure~\ref{fig:energyplot} monitors the discrete $\ell^2_h$ energy of an unforced homogeneous CN simulation at $N=99$: the energy decreases monotonically from $0.520000$ to $0.375404$ with a largest single-step change of $-1.12\times 10^{-4}$, corroborating Hypothesis~H3 without conflating forced consistency with unforced dissipativity.
+
+\begin{table}[htbp]\centering\small
+\caption{Depth direction: variable $\kappa(x)=1+x$ in conservative form with manufactured forcing and exact $e^{-t}\sin(\pi x)$, $T=0.1$, $\Delta t\approx0.1h^2$.}\label{tab:variable}
+\begin{tabular}{llll}\toprule
+$N$ & $L^2_h$ & $L^\infty$ & Order \\
+\midrule
+31 & 4.044e-04 & 5.803e-04 & -- \\
+63 & 1.011e-04 & 1.452e-04 & 2.00 \\
+127 & 2.527e-05 & 3.630e-05 & 2.00 \\
+255 & 6.317e-06 & 9.074e-06 & 2.00 \\
+\bottomrule\end{tabular}\end{table}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.62\linewidth]{variable_energy.png}
+\caption{Discrete $\ell_h^2$ energy for unforced CN with positive variable diffusivity and $N=99$. Its monotone decrease supports the summation-by-parts dissipation result under homogeneous boundaries; it is not an energy claim for the forced soil problem.}\label{fig:energyplot}
+\end{figure}
+
+For explicit FTCS on $L_h^\kappa$ with $\kappa(x)=1+x$ ($\kappa_{\max}=2$), the exact threshold is $\Delta t_c = 2/\rho(L_h^\kappa)$ while Gershgorin's bound guarantees stability for $\Delta t \le h^2/(2\kappa_{\max})$. Projecting the normalised extremal eigenvector after one step yields exact theoretical magnitude $|1-2\Delta t/\Delta t_c|$. Table~\ref{tab:variable_threshold} and Figure~\ref{fig:varthreshold} confirm unit amplification at $\Delta t_c$ to eight decimal places across all grids and show that the conservative Gershgorin bound tightens monotonically toward $\Delta t_c$ (ratio falling from $1.1652$ at $N=15$ to $1.0446$ at $N=99$).
+
+\begin{table}[htbp]\centering\small
+\caption{Variable $\kappa=1+x$, FTCS, $h=1/(N+1)$, one step $T=\Delta t$; eigenvector projection reference $|1-2\Delta t/\Delta t_c|$.}\label{tab:variable_threshold}
+\begin{tabular}{lllll}\toprule
+N & $\Delta t_c$ & Bound & Ratio & Rate at threshold \\
+\midrule
+15 & 1.137902e-03 & 9.765625e-04 & 1.1652 & 1.00000000 \\
+31 & 2.683878e-04 & 2.441406e-04 & 1.0993 & 1.00000000 \\
+99 & 2.611499e-05 & 2.500000e-05 & 1.0446 & 1.00000000 \\
+\bottomrule\end{tabular}\end{table}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.72\linewidth]{variable_threshold.png}
+\caption{FTCS with $\kappa(x)=1+x$, $N=15,31,99$ and $h=1/(N+1)$. The stiffest mode crosses unit magnitude when $T=\Delta t$ reaches $2/|\lambda_{\min}|$, testing the spectral limit for each grid.}\label{fig:varthreshold}
+\end{figure}
+
+\subsection{Discontinuous Diffusivity: Interface Resistance Benchmark}
+To motivate the layered soil face discretisation in Section~5, we solve a steady two-layer benchmark with $u(0)=0$, $u(1)=1$, $\kappa_L=1$ for $x<1/2$, and $\kappa_R=4$ for $x>1/2$. Continuity of temperature and flux yields constant flux $q=(0.5/1+0.5/4)^{-1}=1.6$ and the piecewise linear exact solution $u(x)=1.6x$ ($x\le 1/2$), $u(x)=0.8+0.4(x-0.5)$ ($x>1/2$). For even $N$, the discontinuity bisects a grid edge of total resistance $h/(2\kappa_L)+h/(2\kappa_R)$, whose exact effective conductivity is the harmonic mean $2\kappa_L\kappa_R/(\kappa_L+\kappa_R)$. Table~\ref{tab:interface} and Figure~\ref{fig:interface} demonstrate that arithmetic averaging incurs an $O(h)$ interface error (order $1.004\text{--}1.014$), whereas harmonic averaging reproduces both the temperature profile and flux to machine roundoff ($O(10^{-16}\text{--}10^{-13})$). No convergence rate is inferred from roundoff, and this aligned steady benchmark does not by itself establish transient or unaligned-interface orders.
+
+\begin{table}[htbp]\centering\small
+\caption{Steady interface benchmark ($\kappa=1,4$, interface $x=1/2$), $h=1/(N+1)$; no time step. Exact piecewise linear reference, flux magnitude 1.6.}\label{tab:interface}
+\begin{tabular}{lllll}\toprule
+Average & N & $L_h^2$ & Order & Max flux error \\
+\midrule
+Arithmetic & 16 & 7.271e-03 & -- & 3.462e-02 \\
+Harmonic & 16 & 4.291e-16 & -- & 1.688e-14 \\
+Arithmetic & 32 & 3.711e-03 & 1.014 & 1.765e-02 \\
+Harmonic & 32 & 3.039e-15 & -- & 7.772e-14 \\
+Arithmetic & 64 & 1.875e-03 & 1.007 & 8.911e-03 \\
+Harmonic & 64 & 5.471e-15 & -- & 2.078e-13 \\
+Arithmetic & 128 & 9.421e-04 & 1.004 & 4.478e-03 \\
+Harmonic & 128 & 2.373e-14 & -- & 5.014e-13 \\
+\bottomrule\end{tabular}\end{table}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.72\linewidth]{interface.png}
+\caption{Signed steady error against the piecewise-linear solution for $N=16$, $h=1/17$ and a diffusivity jump from 1 to 4 at $x=1/2$. Harmonic averaging recovers the correct resistance across this centred interface, while arithmetic averaging introduces a systematic error.}\label{fig:interface}
+\end{figure}
+
+\subsection{Matched-Accuracy Cost and Error History}
+At $N=127$ and $T=0.1$, the smallest tested step counts meeting $\|e\|_{2,h}\le10^{-4}$ were 20 for CN, 1500 for BE and 3300 for FTCS. Table~\ref{tab:cost} reports median times after warm-up and node-steps ($N$ times the step count). BE took longer than FTCS on this host despite using fewer steps. Its tridiagonal solve adds work at each step. Figure~\ref{fig:errorhistory} tracks the error in a separate fixed-ratio run.
+
+\begin{table}[htbp]\centering\small
+\caption{Matched-accuracy cost: smallest tested time-step count meeting $L^2_h\le10^{-4}$ at $N=127$, $T=0.1$; median of three wall-clock runs. Hardware-dependent.}\label{tab:cost}
+\begin{tabular}{lllll}\toprule
+Method & Steps & $L^2_h$ & Seconds & Node-steps \\
+\midrule
+FTCS & 3300 & 2.584e-05 & 0.014656 & 419100 \\
+BE & 1500 & 9.860e-05 & 0.033147 & 190500 \\
+CN & 20 & 3.974e-05 & 0.000466 & 2540 \\
+\bottomrule\end{tabular}\end{table}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.72\linewidth]{error_vs_time.png}
+\caption{FTCS, BE and CN errors in $\ell_h^2$ against $e^{-\pi^2t}\sin(\pi x)$ for $N=63$, $h=1/64$, $\Delta t=0.35h^2$ and $T=0.1$ with a shortened final step. The histories show when the schemes begin to differ, which a final-time error alone cannot reveal.}\label{fig:errorhistory}
+\end{figure}
+
+\subsection{Synthesis: Stability, Fidelity, and Efficiency Trade-Offs}
+Collectively, Section~4 separates three distinct properties of diffusion solvers. First, FTCS is inexpensive per step but constrained by $\Delta t = O(h^2)$ for uniform stability, driving $O(h^{-2})$ step growth. Second, BE and CN incur $O(N)$ tridiagonal solve cost per step in 1D and are unconditionally $\ell^2_h$-stable, yet differ fundamentally in stiff-mode fidelity: as $a=-\lambda_N\Delta t\to\infty$, $G_{\rm BE}=(1+a)^{-1}\to 0$ (L-stable, monotone) whereas $G_{\rm CN}=(1-a/2)/(1+a/2)\to -1$ (A-stable, oscillatory). A Rannacher start-up (two half-step BE updates before CN) can suppress initial stiff-mode amplitudes, though it does not alter CN's amplification factor on subsequent steps \cite{rannacher1984,hundsdorfer}; because our goal here is to diagnose CN's oscillation defect transparently, no smoothing start-up is silently inserted.
+
+\paragraph{Transition to measured-data modelling.} Having verified the conservative spatial operator and all three integrators under controlled benchmark assumptions, we now apply them to a measured-boundary soil IBVP. Because time-dependent Dirichlet forcing invalidates homogeneous energy decay and introduces boundary-loading truncation terms, Section~5 begins by verifying nonhomogeneous boundary loading independently before evaluating physical adequacy against interior sensor observations.
+
+\section{Real-World Application: USDA SCAN Soil Temperature}
+
+\subsection{Research Question, Data, and Physical Assumptions}
+\paragraph{Condensed question formulation.}
+In retrospective alignment with the authentic-situation design (question evolution archived in Appendix~E), our field investigation addresses seven structured points:
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+\item \textbf{Motivation and users:} Agricultural researchers require quantitative insight into how diurnal surface-layer heat waves propagate into the root zone (diagnostic understanding rather than operational forecasting).
+\item \textbf{Principal question (Q0):} Can one-dimensional heat diffusion explain observed soil-temperature variations at depth?
+\item \textbf{Evidence and gaps:} Hourly Circleville, Utah records at five depths alongside moisture, air temperature, and radiation; site-specific thermal diffusivities, sensor calibration uncertainty, and exact time-zone convention are unestablished.
+\item \textbf{Feasible model (Q1):} Prescribe measured $2\,$in and $20\,$in temperatures as Dirichlet boundaries, reconstruct the initial profile, and test a source-free 1D column with positive effective diffusivity, omitting lateral heat transfer, advective moisture transport, and variable volumetric heat capacity.
+\item \textbf{Diagnostic metrics:} Evaluate interior RMSE, signed bias, diurnal amplitude attenuation ratio, and phase lag. Layering may improve both residuals and diurnal physics, or improve residuals only at the expense of phase/amplitude fidelity.
+\item \textbf{Falsifiers:} Interior observations exceeding the initial/boundary maximum cannot be reproduced by any source-free continuous diffusion model; persistent bias after grid refinement or degraded held-out diurnal diagnostics likewise challenge model adequacy.
+\item \textbf{Split and fallback:} Calibrate baseline M0 on five days and conduct a separate three-day calibration / two-day conditional holdout (plus a sixth supplementary day). Restrict layering (M1) to two effective diffusivities; if poorly identified, fall back to M0 and report the discrepancy.
+\end{enumerate}
+
+\paragraph{Evidence-driven refinement (Q2).} After inspecting the numerical diagnostics, the working question sharpens to whether the candidate two-layer model lowers held-out interior residuals without degrading diurnal attenuation and phase lag, given the observed maximum-principle discrepancy.
+
+The supplied Circleville (\texttt{2125:UT:SCAN}) export contains $144$ consecutive hourly records from 15--20 August 2019 \cite{scan}. We convert Fahrenheit to Celsius and inches to metres, indexing time in elapsed seconds without assuming an undocumented time zone; the raw CSV is archived unchanged. The USDA soil survey maps Mosida loam at the site with A2 ($2\text{--}5\,$in) and Bw ($5\text{--}24\,$in) horizons, both fine sandy loam \cite[p.~14]{soilreport}. Treating this mapped typical profile as a hypothesis rather than a direct thermal measurement, we test a candidate material interface at $z = 5\,\mathrm{in} = 0.127\,\mathrm{m}$.
+
+Starting from the thermal balance $CT_t = (kT_z)_z$ and assuming uniform volumetric heat capacity $C$ yields
+\[
+T_t = (\alpha(z)T_z)_z, \qquad 0.0508\,\mathrm{m} < z < 0.508\,\mathrm{m}, \qquad \alpha = k/C > 0.
+\]
+Measured $2\,$in and $20\,$in temperatures supply linearly interpolated Dirichlet boundaries $g_2(t)$ and $g_{20}(t)$ (noting that $2\,$in is subsurface rather than the ground surface). The initial profile linearly interpolates the opening readings at $2$, $4$, $8$, and $20\,$in, leaving the $4\,$in and $8\,$in time series as interior validation targets. The 40-inch record is available but unused: the 20-inch reading already prescribes the deep boundary, placing the 40-inch sensor below the modelled column. Model M0 assigns a constant $\alpha$; Model M1 assigns two positive effective diffusivities $(\alpha_1,\alpha_2)$ across $z=0.127\,\mathrm{m}$ with continuous temperature and flux.
+
+\subsection{Conservative Face Resistance and Boundary Loading}
+On a uniform grid of $N$ interior nodes ($j=1,\dots,N$) with spacing $h$, each face interval $[z_j, z_{j+1}]$ ($j=0,\dots,N$) is split into lengths $\ell_1,\ell_2$ in layers $1$ and $2$ ($\ell_1+\ell_2=h$). Series thermal resistance defines the effective face diffusivity $a_{j+1/2} = h/(\ell_1/\alpha_1 + \ell_2/\alpha_2)$, giving the conservative interior operator $(AU)_j = h^{-2}[a_{j+1/2}(U_{j+1}-U_j) - a_{j-1/2}(U_j-U_{j-1})]$ for $j=1,\dots,N$. Moving the Dirichlet boundary terms at $j=0$ and $j=N+1$ to the source vector $b(t)\in\mathbb{R}^N$ with $b_1 = a_{1/2}g_2/h^2$ and $b_N = a_{N+1/2}g_{20}/h^2$ recovers the unified $\theta$-method \eqref{eq:theta} (Algorithm~\ref{alg:theta}). FTCS is monotone when $\Delta t(a_{j-1/2}+a_{j+1/2})/h^2 \le 1$ holds for every $j=1,\dots,N$, BE is unconditionally monotone as an M-matrix, and CN is monotone under nonnegativity of its explicit half-step. Because the homogeneous perturbation operator $A$ is symmetric negative definite, BE and CN retain unconditional perturbation stability; however, forced column energy need not decay.
+
+\subsection{Calibration and Conditional Validation Protocol}
+Forward simulations use CN with $36$ spatial intervals ($h=0.0127\,\mathrm{m}$) and $\Delta t = 300\,\mathrm{s}$. Parameters are fitted by minimising the pooled mean squared Celsius residual over the $4\,$in and $8\,$in sensors (excluding $t=0$) within broad effective bounds $[10^{-8},10^{-5}]\,\mathrm{m}^2/\mathrm{s}$, which represent search limits rather than measured soil properties. M0 is fitted over days 1--5 (15--19 August) for in-sample reference and separately over days 1--3 (15--17 August) for out-of-sample transfer. M1 is fitted strictly on days 1--3 initialised from the three-day M0 estimate. Both three-day fits are then frozen and marched continuously—without resetting interior states—across the two-day holdout (18--19 August) and supplementary extra day (20 August). Because evaluation-period boundary readings are observed inputs, these runs are conditional hindcasts rather than forecasts or unseen-depth extrapolations.
+
+\subsection{Verification, Calibration Landscape, and Hindcast Results}
+\paragraph{Independent time-dependent boundary verification.}
+Before interpreting field residuals, we verify nonhomogeneous boundary loading in two stages. First, all three soil schemes reproduce a steady linear temperature profile with nonzero Dirichlet endpoints to within $2\times 10^{-14}\,^\circ\mathrm{C}$ ($36$ intervals, $60$ substeps/hour, $2\,$h). Second, we construct a time-dependent analytic and semidiscrete oracle with $\alpha = 4\times 10^{-7}\,\mathrm{m}^2/\mathrm{s}$, initial profile $10+2z$, and both boundaries ramping at $c = 0.5/3600\,\mathrm{K/s}$ (full series construction in Appendix~D). Table~\ref{tab:soilverify} reports the two-hour maximum interior-sensor error: FTCS and BE achieve exact first-order temporal convergence ($1.000$), CN achieves exact second-order temporal convergence ($2.000$), and CN spatial refinement at $\Delta t=5\,\mathrm{s}$ achieves clean second-order spatial accuracy ($2.001\text{--}2.004$). This confirms correct time-dependent boundary forcing rather than mere steady-state preservation.
+
+\begin{table}[htbp]\centering\small
+\caption{Time-dependent boundary oracle: two-hour sensor maximum error (K); discrete reference for time, continuous series for space.}\label{tab:soilverify}
+\begin{tabular}{lrrrr}
+\toprule
+Method & Intervals & Step (s) & Error & Order\\
+\midrule
+FTCS & 36 & 60 & 8.912e-04 & -- \\
+FTCS & 36 & 30 & 4.453e-04 & 1.001 \\
+FTCS & 36 & 15 & 2.225e-04 & 1.001 \\
+FTCS & 36 & 7.5 & 1.113e-04 & 1.000 \\
+BE & 36 & 60 & 8.885e-04 & -- \\
+BE & 36 & 30 & 4.446e-04 & 0.999 \\
+BE & 36 & 15 & 2.224e-04 & 0.999 \\
+BE & 36 & 7.5 & 1.112e-04 & 1.000 \\
+CN & 36 & 60 & 1.574e-06 & -- \\
+CN & 36 & 30 & 3.935e-07 & 2.000 \\
+CN & 36 & 15 & 9.838e-08 & 2.000 \\
+CN & 36 & 7.5 & 2.459e-08 & 2.000 \\
+CN (space) & 18 & 5 & 4.001e-03 & -- \\
+CN (space) & 36 & 5 & 9.972e-04 & 2.004 \\
+CN (space) & 72 & 5 & 2.491e-04 & 2.001 \\
+CN (space) & 144 & 5 & 6.225e-05 & 2.001 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Calibration and practical identifiability.}
+The five-day M0 estimate is $\alpha = 4.145\times 10^{-7}\,\mathrm{m}^2/\mathrm{s}$ (sampled log-grid range within $0.01\,\mathrm{K}^2$ of optimum: $[3.981,4.145]\times 10^{-7}\,\mathrm{m}^2/\mathrm{s}$). On days 1--3, M0 gives $\alpha = 3.359\times 10^{-7}\,\mathrm{m}^2/\mathrm{s}$, whereas M1 converges to $(\alpha_1,\alpha_2) = (5.321\times 10^{-7},\, 5.912\times 10^{-8})\,\mathrm{m}^2/\mathrm{s}$ with training MSE $4.522\,\mathrm{K}^2$. A $13\times 13$ logarithmic grid scan finds minimum training MSE $J_g = 4.526395\,\mathrm{K}^2$ (Figure~\ref{fig:ident}). Along $\alpha_1 = 5.623\times 10^{-7}\,\mathrm{m}^2/\mathrm{s}$, three distinct $\alpha_2$ values ($3.162\times 10^{-8}$, $5.623\times 10^{-8}$, and $10^{-7}\,\mathrm{m}^2/\mathrm{s}$) yield MSEs of $4.590$, $4.526$, and $4.598\,\mathrm{K}^2$—all within $0.1\,\mathrm{K}^2$ of the optimum.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.65\linewidth]{scan_identifiability.pdf}
+\caption{Three-day training MSE over candidate diffusivities (CN, 36 intervals, 300 s steps); the star marks the local fit.}\label{fig:ident}
+\end{figure}
+
+To quantify this shallow valley, Table~\ref{tab:nearopt} projects the sampled near-optimal set $J(\alpha_1,\alpha_2)\le (1+\epsilon)J_g$ across relative tolerances $\epsilon$. Allowing a $5\%$ MSE increase (just $\sqrt{1.05}-1\approx 2.47\%$ in pooled training RMSE) admits a tenfold variation in $\alpha_2$ reaching the lower search boundary. The single pair at $1\%$ reflects coarse grid spacing rather than uniqueness. These projections are deterministic sensitivity ranges, not statistical $95\%$ confidence intervals: a valid statistical interval would require modelling serial and cross-sensor error correlation and structural discrepancy across a longer record. Fitted diffusivities absorb boundary, initial-state, and omitted-physics errors and cannot be interpreted as measured material constants.
+
+\begin{table}[htbp]\centering\small
+\caption{Sensitivity of sampled near-optimal parameter ranges to the relative training-MSE tolerance.}\label{tab:nearopt}
+\begin{tabular}{rrrr}
+\toprule
+Tolerance & Pairs & $\alpha_1$ range & $\alpha_2$ range\\
+\midrule
+1\% & 1 & 5.623 & 0.562\\
+2.5\% & 3 & 5.623 & 0.316--1.000\\
+5\% & 8 & 3.162--5.623 & 0.100--1.000\\
+10\% & 13 & 3.162--10.000 & 0.100--1.778\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Conditional transfer residuals and refinement sensitivity.}
+Table~\ref{tab:scan} and Figure~\ref{fig:scan} compare observed and simulated interior temperatures across calibration, holdout, and extra-day windows. On the two-day holdout, layering reduces RMSE by approximately $14\%$ at $4\,$in ($3.496$ to $3.013\,^\circ\mathrm{C}$) and $22\%$ at $8\,$in ($1.666$ to $1.303\,^\circ\mathrm{C}$), with similar gains on the extra day ($3.575$ to $3.175\,^\circ\mathrm{C}$ and $1.618$ to $1.276\,^\circ\mathrm{C}$). Nevertheless, substantial negative biases persist across every interval ($-2.998\,^\circ\mathrm{C}$ at $4\,$in and $-1.138\,^\circ\mathrm{C}$ at $8\,$in for M1 on holdout). Refining simultaneously to $72$ intervals and $\Delta t=75\,\mathrm{s}$ at frozen parameters alters hourly interior predictions by at most $0.012\,^\circ\mathrm{C}$ (five-day M0), $0.013\,^\circ\mathrm{C}$ (three-day M0), and $0.031\,^\circ\mathrm{C}$ (M1)—roughly $1\%$ of the $3.013\,^\circ\mathrm{C}$ layered holdout RMSE at $4\,$in. This refinement shift is small compared with the field residuals.
+
+\begin{table}[htbp]\centering\small
+\caption{Interior temperature residuals (degrees Celsius).}\label{tab:scan}
+\begin{tabular}{llrrrr}
+\toprule
+Model & Interval & RMSE 4 in & RMSE 8 in & Bias 4 in & Bias 8 in\\
+\midrule
+M0 & Five-day fit & 3.327 & 1.611 & -3.207 & -1.557\\
+M0 & Three-day fit & 3.263 & 1.498 & -3.079 & -1.419\\
+M1 & Three-day fit & 2.818 & 1.050 & -2.803 & -0.603\\
+M0 & Held out & 3.496 & 1.666 & -3.354 & -1.656\\
+M1 & Held out & 3.013 & 1.303 & -2.998 & -1.138\\
+M0 & Extra day & 3.575 & 1.618 & -3.435 & -1.608\\
+M1 & Extra day & 3.175 & 1.276 & -3.161 & -1.086\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.88\linewidth]{scan_transfer.pdf}
+\caption{Observed and simulated temperatures at 4 and 8 inches for M0/M1, driven by measured 2- and 20-inch boundaries. Grid spacing $h=0.0127$ m and time step $\Delta t=300$ s.}\label{fig:scan}
+\end{figure}
+
+\subsection{Diurnal Diagnostics and Physical Model Inadequacy}
+Fitting the fundamental diurnal harmonic $m + B\cos(\omega t) + D\sin(\omega t)$ ($\omega=2\pi/86400\,\mathrm{s}^{-1}$) to each series and setting $c=B-iD$ defines the amplitude attenuation ratio $|c_8|/|c_4|$ and phase lag $-\arg(c_8/c_4)/\omega \pmod{24\,\mathrm{h}}$. Over five days, observations give ratio $0.268$ and lag $4.754\,\mathrm{h}$, whereas five-day M0 gives $0.389$ and $3.771\,\mathrm{h}$. On the two-day holdout, observations give $0.258$ and $4.753\,\mathrm{h}$, M0 gives $0.344$ and $3.958\,\mathrm{h}$, and M1 gives $0.138$ and $7.582\,\mathrm{h}$. Layering therefore creates a stark diagnostic trade-off: it improves held-out RMSE by strongly lowering $\alpha_2$, yet over-attenuates the diurnal wave by $47\%$ and delays its phase by $2.829\,\mathrm{h}$ relative to observations. (While a semi-infinite periodic reference predicts attenuation $\exp(-d\sqrt{\omega/(2\alpha)})$ and lag $d/\sqrt{2\alpha\omega}$, it serves only as qualitative guidance for this finite forced column.)
+
+Crucially, the continuous maximum principle bounds any source-free diffusion solution by the maximum of its initial and boundary temperatures. In this dataset that envelope maximum is $86\,^\circ\mathrm{F}$, whereas the $4\,$in interior sensor reaches $89\,^\circ\mathrm{F}$. No positive diffusivity profile—constant or layered—can reproduce every peak under the prescribed inputs and source-free assumptions.
+
+\paragraph{Plausible physical and observational mechanisms.}
+Multiple omitted processes could contribute to the combined negative bias, excessive M1 attenuation, and maximum-principle breach. Soil moisture alters both thermal conductivity $k$ and heat capacity $C$, so the net shift in $\alpha=k/C$ is ambiguous a priori; infiltrating or percolating water can also advect sensible heat, while evaporation and condensation exchange latent heat (though evaporative cooling alone cannot explain a missing warm peak, and summer temperatures rule out freeze--thaw). Measurement factors—such as a systematic positive $1\,\mathrm{K}$ sensor offset (shifting model-minus-observation bias by $-1\,\mathrm{K}$), depth misplacement, response lag, unresolved sub-hourly boundary peaks, or lateral heterogeneity—remain equally plausible. The available observations cannot isolate which mechanism dominates, confirming that M1 is an informative diagnostic candidate rather than a uniquely validated physical model.
+
+\subsection{Inverse Calibration: Verification and Parameter Sensitivity}
+\label{sec:inverseaudit}
+The forward solver maps positive material parameters and measured boundary histories to interior temperatures. Inverse calibration reverses this task by selecting parameters from observed interior temperatures; it does not change the time integrator. For M1, with $p=(\log_{10}\alpha_1,\log_{10}\alpha_2)$ and the original candidate interface at 5 inches, we solve
+\[
+ \min_{p\in[-8,-5]^2}J(p),\qquad
+ J(p)=\frac{1}{2n_{\rm tr}}\sum_{i\in\{4,8\}\,\mathrm{in}}
+ \sum_{t\in\mathcal T_{\rm tr}}[T_p(z_i,t)-Y_i(t)]^2.
+\]
+The training observations are hours 1--71 on 15--17 August; hour zero sets the initial profile and is excluded. The domain, linear boundary interpolation and conservative resistance operator are fixed. We use L-BFGS-B with at most 90 iterations and objective tolerance $10^{-10}$. This audit uses the original unweighted objective; the equal-relative-depth objective in the material-law experiment is a separately labelled comparison.
+
+\paragraph{Verification of the inverse computation.}
+A noise-free synthetic test uses the same boundary inputs, grid and solver with known $p=(-6.4,-6.9)$. Starting from $(-6.2,-7.1)$, the inverse computation recovers both log-parameters to within $6\times10^{-9}$, with temperature MSE $2.1\times10^{-16}\,{}^\circ\mathrm C^2$. This same-discretisation test checks the parameter-to-solution and optimisation pipeline; it is not an independent PDE verification or evidence of field-model validity.
+
+\paragraph{Recovery across grids and under noise.}
+We generated synthetic targets on 72 intervals with 75 s steps and fitted on 36 intervals with 300 s steps. We retained the preceding truth and starting point, fixed the initial and boundary data, and perturbed only the 142 interior observations. SciPy's bounded trust-region least squares handles the box constraints directly (three tolerances $10^{-9}$, 60 evaluations maximum). For each layer we measured $100|\widehat\alpha/\alpha-1|$. With no noise, errors were $0.237\%$ and $0.042\%$. Across ten independent Gaussian perturbations with assumed standard deviation $0.2\,^\circ$C (seed 321), median errors were $1.55\%$ and $0.94\%$, with maxima $2.80\%$ and $4.72\%$. The deeper layer had the larger worst case. These trials share the M1 physics and omit correlated sensor errors. They test recovery under specified perturbations only.
+
+\paragraph{Multiple starts and local sensitivity.}
+Figure~\ref{fig:inverseaudit} shows how the training objective changes when each log-diffusivity varies with the other held fixed. The curvature supports local sensitivity of the fit. These conditional cuts provide limited information about joint uncertainty.
+Three starts, $(-6,-7)$, $(-7,-6)$ and $(-7,-7)$, converge successfully to training MSE $4.52188\,{}^\circ\mathrm C^2$, with effective diffusivities approximately $(5.32\times10^{-7},5.91\times10^{-8})\,\mathrm{m^2s^{-1}}$. Central differences with log-parameter increment $0.002$ give singular values approximately $27.31$ and $16.02$ for the stacked temperature sensitivity matrix, a local condition number of $1.71$. Both local parameter directions affect the predicted temperatures at this fit. Agreement among these starts and local full rank do not establish global uniqueness, uncertainty bounds or unique physical material identification.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.8\textwidth]{figures/inverse_sensitivity.png}
+\caption{Three-day M1 training MSE as each log-diffusivity varies with the other held at its fitted value. A shallow slice indicates weak sensitivity along that coordinate. These slices do not measure joint uncertainty.}
+\label{fig:inverseaudit}
+\end{figure}
+
+\paragraph{Evaluation and claim limits.}
+The preceding M1 transfer results remain conditional hindcasts using measured boundary temperatures. All previously inspected August periods are development or exploratory evaluation data; they cannot become independent tests by renaming them. No new independent field test is claimed in this revision. A subsequent transfer experiment must freeze the material law, parameters, boundary inputs, preprocessing and per-depth metrics before opening new interior targets. The existing cold bias therefore remains a model discrepancy, not a solved inverse problem. The reproducible audit is \texttt{python code/inverse\_audit.py}; its numerical output is archived in \texttt{results/inverse\_audit.json}.
+
+\subsection{M2: Continuous Depth Dependence with Measured Moisture}
+\label{sec:M2}
+The fixed interface in M1 is a candidate reduction rather than an identified geological boundary. To test a more flexible description, M2 replaces it with a continuous conductivity profile and includes prescribed moisture in conductivity and capacity:
+\[
+ C(\theta)T_t=\partial_z(k(z,\theta)T_z),\qquad
+ C(\theta)=1.3\times10^6+4.18\times10^6\theta,
+\]
+\[
+ k(z,\theta)=\exp[\mathcal I_z(\ell_2,\ell_8,\ell_{20})]
+             +\Delta k\,\min\{1,\max\{0,\theta/0.45\}\}.
+\]
+Here $\mathcal I_z$ is piecewise-linear interpolation of log dry conductivity through 2-, 8- and 20-inch depth controls. Conductivity is continuous, although its depth slope can change at a control. All three dry conductivities are constrained to $[0.01,4]\,\mathrm{W\,m^{-1}K^{-1}}$, and $\Delta k\in[0.001,4]$ in the same units. The dry capacity and saturation fraction are assumed scenario values, not site measurements. Moisture is converted from percent to volume fraction and interpolated from the four measured depths. This temperature model does not predict moisture or include advected enthalpy and latent heat.
+
+\paragraph{Weighted energy and time stepping.}
+Let $M=\operatorname{diag}(C_i)$ and let $A$ denote the symmetric flux matrix formed with harmonic face conductivities. With boundary load $b$, the interior system is $M\dot U=AU+b$. For $E=hU^TMU/2$, differentiation and summation by parts give
+\[
+ \dot E=-h^{-1}\sum_{i=0}^N k_{i+1/2}(U_{i+1}-U_i)^2
+ +hU^Tb+\tfrac h2 U^T\dot M U ,
+\]
+where the quadratic form extends $U$ by zeros and $b$ carries the measured endpoints. Fixed capacity and zero loading give decay. In M2 both additional terms can change sign. On 36 intervals with 600 s steps we evaluate $M,A,b$ at the midpoint and solve $M(U^{n+1}-U^n)/\Delta t=A(U^{n+1}+U^n)/2+b$. Multiplication by the midpoint state gives dissipation for zero loading in that step's frozen mass norm. The norm changes between steps, so this argument gives no monotone energy claim for the field run.
+
+The physical domain, initial interpolation, measured 2/20-inch boundary histories and fitting dates match the baseline. The objective divides each depth's squared residual by its training temperature variance. Only hours 1--71 on 15--17 August determine parameters. Two L-BFGS-B starts are used, with objective tolerance $10^{-9}$ and at most 90 iterations. For this comparison M0 and M1 are also calibrated with the same equal-relative-depth objective; their results are distinct from the original unweighted calibration reported earlier. The original methods and baseline results remain available.
+
+\begin{table}[htbp]
+\centering
+\caption{Common-input, equal-relative-depth calibration comparison. RMSE in $ {}^\circ$C. All evaluation dates were previously inspected, so these are exploratory conditional hindcasts.}
+\label{tab:M2}
+\begin{tabular}{lrrrr}
+\hline
+ & \multicolumn{2}{c}{18--19 August} & \multicolumn{2}{c}{20 August}\\
+Model & 4 in & 8 in & 4 in & 8 in\\
+\hline
+M0 & 4.396 & 1.253 & 4.558 & 1.310\\
+M1 & 3.182 & 1.220 & 3.347 & 1.189\\
+M2 & 3.043 & 0.747 & 3.193 & 0.758\\
+\hline
+\end{tabular}
+\end{table}
+
+M2 improves both checked depths relative to the equally weighted M1 fit. On 18--19 August, the predicted-to-observed daily amplitude ratio at 8 inches changes from $0.773$ to $1.154$, closer to one; peak delay relative to observations decreases from $0.96$ to $0.49$ hours. However, the 4-inch cold bias remains approximately $2.97\,{}^\circ$C. Deep dry conductivity and the moisture increment reach their lower bounds. Consequently the result does not identify true site properties or establish a benefit specifically caused by moisture. A depth-only ablation and independent material constraints are needed to separate these effects. Joint refinement changes M2 sensor temperatures by at most $0.029\,{}^\circ$C for the tested grid/step pair; this is a numerical sensitivity check, not a rigorous error bound.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.95\textwidth]{figures/soil_M2_smooth.png}
+\caption{Observed temperatures and balanced M1/M2 hindcasts at 4 and 8 inches. The dashed line ends training, and the dotted line begins the extra-day check. Both models use measured boundary histories.}
+\label{fig:M2}
+\end{figure}
+
+The supported claim is improved exploratory temperature agreement over these dates, not independent predictive validity. Freeze model choice and parameter bounds before a newly reserved time interval is examined. Reproduce this comparison with \texttt{python code/soil\_M2\_smooth.py} and \texttt{python code/M2\_baseline\_M0.py}; archived outputs are in \texttt{results/}.
+
+\paragraph{Mechanism ablation and separated numerical sensitivity.}
+Figure~\ref{fig:M2} illustrates the residual daily variations and persistent cold bias discussed above. Its visual comparison complements the per-depth RMSEs in Table~\ref{tab:M2}. The following conductivity ablation tests the contribution of one prescribed moisture mechanism. Separating moisture-dependent storage from depth variation would require further controlled comparisons.
+To test whether the M2 improvement comes from moisture-dependent conductivity, we repeated calibration with the conductivity moisture increment set to zero while retaining the continuous depth profile and moisture-dependent capacity. On 18--19 August the resulting RMSEs are $3.043$ and $0.747\,{}^\circ$C, effectively unchanged from full M2 ($3.043$, $0.747$). These observations do not identify a predictive contribution from conductivity's moisture dependence. This ablation does not remove moisture-dependent storage and therefore does not establish that moisture is irrelevant overall. With full M2 parameters fixed, spatial refinement alone ($36$ to $72$ intervals) changes sensor predictions by at most $0.02874\,{}^\circ$C; temporal refinement alone ($6$ to $12$ steps per hour) changes them by at most $0.00155\,{}^\circ$C. These separate sensitivity differences are small relative to field residuals, but are not rigorous error bounds. The ablation is reproducible with \texttt{python code/M2\_conductivity\_ablation.py}; its inactive fourth parameter is not an estimated material property.
+
+\paragraph{Additional comparisons.}
+The restricted moisture laws in Appendix~\ref{app:checks} all gave larger errors than balanced M1 at both depths. A delayed empirical transfer tracked later temperatures more closely, but it cannot determine which physical process caused the discrepancy.
+\subsection{M3: Surface-Driven Heat Transfer and Conditional Validation}\label{sec:M3}
+The 2--20 inch source-free M0--M2 column prescribes the measured 2-inch temperature as its upper boundary. Its maximum-principle limitation cannot be repaired merely by adjusting positive diffusivities. To examine a physically distinct hypothesis, M3 extends the column to the nominal surface ($0\le z\le0.508\,\mathrm m$), treats the 2-, 4- and 8-inch observations as interior evaluation targets, and prescribes the measured 20-inch temperature at the bottom. The upper boundary is a \emph{candidate} air--solar heat-exchange law, not a measured surface flux:
+\[
+T_t=\partial_z(\alpha(z)T_z),\qquad
+-\alpha(0)T_z(0,t)=\beta\{T_a(t)+\delta S(t)-T(0,t)\},\qquad
+T(0.508,t)=T_{20}(t).
+\]
+Here depth is positive downwards, $T_a$ is measured air temperature, $S$ is solar radiation, $\beta$ has units m/s, and $\delta$ has units K/(W m$^{-2}$). The boundary is written as diffusivity-scaled heat flux; no independent conductivity, heat capacity, albedo, or surface temperature was measured, so $\beta$ and $\delta$ are \emph{effective fitted coefficients}. A two-layer positive diffusivity uses a candidate interface at 5 inches. The initial interior profile is linearly interpolated from the observed 2/4/8/20-inch readings, and its surface value is extrapolated from the 2- and 4-inch readings. This uses the initial observations for initialisation, not as independent forecast evidence.
+
+A conservative finite-volume spatial operator with a half-cell surface control volume and Crank--Nicolson stepping is used. At the surface, the inward flux enters as $2\beta(T_a+\delta S-T_0)/h$; at the bottom, the prescribed temperature enters the last-row forcing. Air, solar and bottom temperatures are linearly interpolated within each hour. For the exploratory six-day experiment, the 15--17 August observations (hours 1--71) calibrate all three interior depths, 18--19 August are a conditional holdout, and 20 August is an additional check. All three surface candidates use the same fitting target and initial/bottom inputs. These are \emph{conditional hindcasts}, because meteorological and bottom-boundary histories are known during evaluation, and the original August records had already been inspected during model development. They must not be described as fully independent forecasts.
+
+\begin{table}[htbp]\centering\small
+\caption{Conditional 18--19 August errors (degrees Celsius) for surface-forced candidate models. Lower 4-inch error with solar forcing indicates that the added boundary input can explain part of the near-surface variation; it does not establish a uniquely identified surface-energy law.}\label{tab:M3}
+\begin{tabular}{lrrrr}\toprule
+Model & RMSE 2 in & RMSE 4 in & RMSE 8 in & Bias 4 in\\\midrule
+Air forcing only & 3.294 & 6.229 & 3.245 & -5.802\\
+Air and solar forcing & 1.106 & 2.710 & 0.961 & -2.502\\
+M3: layered air--solar forcing & 0.823 & 2.499 & 0.705 & -2.436\\
+\bottomrule\end{tabular}\end{table}
+\begin{figure}[htbp]\centering
+\includegraphics[width=.94\linewidth]{code/soil_surface_results/surface_vs_observed.png}
+\caption{Observed and surface-driven temperature histories at 2, 4 and 8 inches. The dashed line marks the end of calibration and the dotted line the start of the extra-day check. The solar-forced candidates reduce near-surface cold bias but do not reproduce every 4-inch peak.}\label{fig:M3}\end{figure}
+The air-only candidate gives an especially weak 4-inch fit; introducing measured solar forcing substantially improves the conditional comparison. The layered air--solar candidate yields 4-inch RMSE 2.499 $^\circ$C, versus 2.710 $^\circ$C for the single-diffusivity air--solar candidate. Its largest discrepancy relative to a jointly refined grid/time run is 0.022 $^\circ$C for the tested discretisations. The observed 4-inch peak is 31.67 $^\circ$C, compared with the M3 predicted peak 28.55 $^\circ$C. Thus moving the upper boundary to the surface and including solar forcing relaxes the old maximum-principle envelope, but does not eliminate the peak mismatch. The M3 boundary coefficients are effective fit parameters and should not be read as measured site thermal properties. M0--M2 and M3 use different boundary information and different evaluated depths, so a direct ranking by their unadjusted RMSE is not a controlled comparison.
+
+\paragraph{M2 optimisation and mechanism audit.}
+The final M2 analysis preserves the continuous-depth model rather than introducing unsupported additional material parameters. The multistart calibration, equal-relative-depth weighting, conductivity-moisture ablation, and separated spatial/time refinement are retained. The ablation gives effectively identical held-out errors when the moisture-conductivity increment is suppressed, and the full fitted increment reaches its lower bound. Consequently, the current data do not support claiming an identified moisture-conductivity effect. More complex M2 laws would increase the inverse problem's non-identifiability without resolving the prescribed-boundary maximum principle. M3 is therefore evaluated as a \emph{separate boundary-physics hypothesis}, not a post-hoc correction to M2 parameters.
+
+\paragraph{Expanded observations and quality flags.}
+A later USDA SCAN export covers 1 August--15 September 2019 at hourly frequency. The accompanying QC/QA export supplies 15,456 QC flags marked V and 15,456 blank QA fields for the variables it includes. V denotes the source's QC validation status; a blank QA field is \emph{not} evidence of completed manual assurance. The raw extended observation export includes repeated temperature columns, which are preserved in \texttt{data/} for audit rather than silently interpreted as independent sensors. This 46-day extract was inspected after the six-day model choices; it is archived for future preregistered out-of-period validation, but \emph{no 46-day M3 calibration or independent test is claimed in this report}. The export header does not independently establish a sensor time-zone convention, so all numerical comparisons use aligned elapsed hours without speculative conversion.
+
+\subsection{Data Provenance and Validation Scope}
+The archived CSV and USDA Custom Soil Resource Report (2 December 2026) are supplied project inputs. Source programme: \url{https://www.nrcs.usda.gov/resources/data-and-reports/soil-climate-analysis-network}. Data were downloaded on 2 December 2026 from \url{https://wcc.sc.egov.usda.gov/reportGenerator/} for station 2125:UT:SCAN, hourly soil temperature at 2, 4, 8, 20 and 40 inch depths, 15--20 August 2019; soil documentation was obtained via \url{https://websoilsurvey.sc.egov.usda.gov/App/WebSoilSurvey.aspx}. The archived CSV has SHA-256 checksum \texttt{9f2939a4f7bf58e8}\allowbreak\texttt{a4e9bb44cb42e272}\allowbreak\texttt{f0eed691ed3d37c7}\allowbreak\texttt{2907b96d33c376b1}; all 144 records contain finite values at the four depths used, so no missing-data imputation was required. The export query is reconstructed from the archived CSV header rather than a saved query string; the exact query and time-zone convention remain unconfirmed, and elapsed-hour arithmetic avoids any time-zone conversion. The short interval and prior inspection of observations limit the strength of independent validation claims. A later 46-day export and corresponding QC/QA flags are archived separately, without treating that post-hoc inspection as independent model validation. No cross-season transfer is claimed.
+
+The post-hoc extension in Appendix~\ref{app:checks} uses a separately archived official hourly extract accessed on 8 December 2026 for 15--31 August 2019, including soil temperature, instantaneous air temperature, solar radiation and wind speed; the new extract is \texttt{data/circleville\_extended.csv}. Its source URL, retrieval column definitions, exact evaluation split and code are provided with \texttt{code/scan\_extended.py}. The original predeclared six-day results and figure are retained to avoid conflating the later model-search exercise with the original validation protocol.
+
+\section{Combined Interpretation and Limitations}
+Synthesising Sections~4 and 5 highlights four distinct concepts that must never be conflated: \emph{stability} (bounded amplification, governed by \eqref{eq:threshold} for FTCS and operator definiteness for BE/CN), \emph{accuracy} (asymptotic convergence to the PDE oracle under separated refinement), \emph{fidelity} (monotonicity, positivity, and absence of stiff-mode sign alternation), and \emph{physical adequacy} (compatibility of the continuum model with real-world observations).
+
+Seven principal limitations bound our conclusions:
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+\item \textbf{Discrete regime:} Finite $N$, explicit final-step truncation, and spatial error floors influence apparent convergence rates if refinement is not properly separated.
+\item \textbf{Idealised benchmarks:} Core proofs assume 1D smooth compatible data; behaviour on multidimensional geometries, nonlinear coefficients, or transient unaligned discontinuities is not established.
+\item \textbf{Linear-solver scaling:} Direct banded $O(N)$ tridiagonal solves do not represent multidimensional sparse-solver costs.
+\item \textbf{Manufactured forcing scope:} The forced variable-$\kappa$ test verifies consistency for a designed analytic function, not general physical scenarios.
+\item \textbf{Environment-dependent timing:} Measured runtimes reflect one specific CPU/BLAS configuration rather than hardware-independent rankings.
+\item \textbf{Finite horizon and field identifiability:} Finite-time growth runs complement—never replace—spectral proofs, and the six-day soil record admits weak $\alpha_2$ identifiability alongside unmodelled physics.
+\item \textbf{Exploratory M2 validation:} M2 was selected after inspecting the available August data, two fitted material terms reach lower bounds, and its improved RMSE has not been tested on a newly reserved period. The result supports a modelling hypothesis, not identified site properties or independent prediction.
+\end{enumerate}
+
+\section{Reproduction and Software Environment}
+
+\subsection{Archive Inventory and Pinned Reproduction Card}
+\begingroup\sloppy\noindent\textbf{Archive inventory.} The root contains \texttt{main.tex}, \texttt{README.md}, and \texttt{requirements.txt}; the final PDF is compiled after truthful completion of the cover, AI record, and ICS appendices. The \texttt{code/} directory contains the reusable solver, experiment scripts, regression tests, and \texttt{run\_all.py}, the single numerical reproduction entry point. The \texttt{figures/} and \texttt{results/} directories contain the plotted and machine-readable evidence for the core, soil baselines, inverse audit, M2 extension, ablation, and sensitivity checks.\par\endgroup The box below serves as the pinned reproduction card for independent verification.
+
+\begin{figure}[htbp]
+\noindent\fbox{%
+\begin{minipage}{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}\small
+\textbf{Pinned Reproduction Card (Team K --- MTH321 Project 3)}\\[0.15cm]
+\textbf{Reference Environment:} Original timing: Python 3.13.5, AMD EPYC 9V74. Rerun: Python 3.12.16, AMD EPYC 9V74. Both: NumPy 2.3.5, SciPy 1.17.0, Matplotlib 3.10.8 on Linux.\\
+\textbf{Revision / Archive:} Unzip the submitted archive root containing \texttt{README.md}, \texttt{code/}, \texttt{data/}, and \texttt{figures/}. No Git revision is assumed.\\[0.1cm]
+\textbf{Exact Commands (from project root):}
+\begin{quote}\ttfamily\footnotesize\raggedright
+python -m pip install -r requirements.txt\\
+python code/run\_all.py\\
+pdflatex -interaction=nonstopmode main.tex\\
+pdflatex -interaction=nonstopmode main.tex
+\end{quote}
+\textbf{Pinned Anchor Outputs (3 significant figures; compare against rerun \texttt{results/results.csv} and Tables):}
+\begin{itemize}[leftmargin=*,nosep]
+\item Isolated CN spatial error ($N=127$, $\Delta t=10^{-4}$, Table~\ref{tab:spatial_fixed_dt}): $\|e\|_{2,h} = 1.30\times 10^{-5}$, order $2.00$.
+\item Isolated temporal orders ($T=0.1$, Tables~\ref{tab:temporal}--\ref{tab:ftcs_temporal}): FTCS $1.00$, BE $0.99$, CN $2.00$.
+\item FTCS high-mode falsifier ($N=99$, $T=0.02$, Table~\ref{tab:stability}): $r=0.49 \Rightarrow 3.24\times 10^{-8}$; $r=0.51 \Rightarrow 2.67\times 10^{6}$.
+\item CN stiff-mode multiplier ($N=99$, $r=5$) and box undershoot ($r=50$, Table~\ref{tab:nonsmooth}): $G_1 = -0.818$, $\min U = -0.505$.
+\item Variable-$\kappa$ order ($N=255$, Table~\ref{tab:variable}) and unforced energy decay: order $2.00$, $E: 0.520 \to 0.375$.
+\item Soil holdout RMSE ($4\,$in / $8\,$in, Table~\ref{tab:scan}): M0 $3.50 / 1.67\,^\circ\mathrm{C}$; M1 $3.01 / 1.30\,^\circ\mathrm{C}$; max refinement shift $0.031\,^\circ\mathrm{C}$.
+\item Exploratory M2 check ($4\,$in / $8\,$in, 18--19 August, Table~\ref{tab:M2}): RMSE $3.043 / 0.747\,^\circ\mathrm{C}$; frozen-parameter space-only and time-only sensitivity shifts $0.02874$ and $0.00155\,^\circ\mathrm{C}$.
+\end{itemize}
+\end{minipage}%
+}
+\end{figure}
+
+\noindent\textbf{Execution chain.} \texttt{run\_all.py} runs the regression tests and then executes the verified core, M0/M1 field fit, inverse audit, M2 calibration, conductivity-mechanism ablation, separate frozen-parameter M2 spatial/time sensitivity, controlled material-law comparison, extended-date diagnostic and M3 surface experiment in dependency order. The nested core driver \texttt{run\_core.py} writes \texttt{results/results.csv}, generated LaTeX tables, and the baseline figures before invoking the independent boundary checks. A reviewer should compare rerun CSV/JSON/table values with the displayed evidence, allowing rounding and machine-dependent timing differences. If results differ materially, the report must be updated rather than retaining stale outputs.
+
+An independent reviewer should verify that (i) \texttt{test\_heat.py} exits cleanly; (ii) \texttt{results/results.csv} contains all expected core test groups; (iii) recomputed convergence orders match Section~4; (iv) the high-mode sweep crosses $r_{\mathrm{crit}}(N)$; (v) CN's modal projection alternates sign within $|G|\le 1$; (vi) variable-diffusivity errors converge at order two while unforced energy decreases; (vii) the inverse synthetic-recovery and multistart records are regenerated; (viii) M2, its conductivity ablation, and its separate numerical-sensitivity checks reproduce the archived JSON values; and (ix) cost comparisons are interpreted alongside hardware caveats. Any material discrepancy on rerun must trigger updating displayed tables rather than retaining stale outputs.
+
+\subsection{AI-Assisted Claim Verification}
+The three technical claim audits below describe the checks, evidence and decisions. Appendix~B contains the team confirmation.
+
+\begin{itemize}[leftmargin=*,itemsep=3pt]
+\item \textbf{Audit 1 --- FTCS stability:} \emph{Claim:} $r\le 1/2$ is uniformly sufficient, whereas the finite-grid limit $r_{\mathrm{crit}}(N)$ in \eqref{eq:threshold} is slightly larger. \emph{Assumptions:} Constant $\kappa>0$, uniform grid, homogeneous Dirichlet boundaries, standard FTCS. \emph{Falsifier:} Highest-mode growth below the threshold or sustained decay for $r > r_{\mathrm{crit}}(N)$. \emph{Evidence:} Discrete eigenmode proof and sweep in Figure~\ref{fig:sweep} and Table~\ref{tab:fine_threshold}. \emph{Decision:} Retain conditionally; reject any unconditional FTCS stability claim.
+\item \textbf{Audit 2 --- CN stability versus oscillation:} \emph{Claim:} CN is unconditionally $\ell^2_h$-stable for symmetric negative-definite diffusion, yet stiff modes alternate in sign and nonsmooth data can undershoot. \emph{Assumptions:} Real nonpositive spectrum. \emph{Falsifier:} $|G_{\rm CN}| > 1$ or mismatch with the rational formula. \emph{Evidence:} Spectral proof, Figure~\ref{fig:cnplot}, and Table~\ref{tab:nonsmooth}. \emph{Decision:} Classify bounded oscillation and undershoot as fidelity/positivity defects, not instability.
+\item \textbf{Audit 3 --- Variable-diffusivity energy decay:} \emph{Claim:} Conservative flux discretisation dissipates discrete $\ell^2_h$ energy for unforced $\kappa(x)>0$. \emph{Assumptions:} Positive face coefficients, homogeneous Dirichlet boundaries, zero forcing. \emph{Falsifier:} Any positive one-step energy increment. \emph{Evidence:} Summation-by-parts proof (Section~2.6) and Figure~\ref{fig:energyplot}. \emph{Decision:} Retain strictly for unforced homogeneous problems; exclude forced manufactured tests from this claim.
+\end{itemize}
+
+\textbf{AI use disclosure.} OpenAI ChatGPT was used during draft preparation to assist with wording, organisation, mathematical exposition, numerical-code drafting, and figure planning. AI output was never treated as independent mathematical or numerical evidence; the team remains solely responsible for independent verification, reproduction, and truthful attribution in Appendices~B and C.
+
+\section{Conclusions}
+On the smooth benchmark CN met the accuracy target in 20 steps. BE provided stronger damping for stiff modes, while FTCS required a mesh-dependent step. The inverse experiment recovered both prescribed diffusivities with median relative errors below $2\%$ under the assumed noise.
+
+On the previously inspected 18--19 August interval, continuous-depth M2 reduced 8-inch RMSE from 1.220 to 0.747 degrees Celsius relative to balanced M1 (Table~\ref{tab:M2}). A mean cold bias of 2.97 degrees persisted at 4 inches, and two material terms reached their lower bounds. Independent evaluation of M2 remains outstanding. A separate surface-driven M3 experiment lowers conditional 4-inch RMSE from 2.710 to 2.499 degrees Celsius when a candidate 5-inch layering is added to air--solar forcing; its predicted peak still falls below the observed peak. These results are not directly comparable to M0--M2 because the upper boundary and evaluated sensors differ. The measured interior peak exceeded the prescribed initial and boundary maximum by $3\,^\circ$F, establishing a structural limitation of the source-free column. Together, numerical verification, inverse recovery and field diagnostics identify the scope of the computed results and the remaining need for physical model validation.
+
+\appendix
+
+\section{Numerical Evidence and Code Audit Index}
+Table~\ref{tab:audit} provides a file-to-claim audit trail intended for execution-based checking alongside the submitted archive.
+
+\begin{table}[htbp]\centering\scriptsize\setlength{\tabcolsep}{3pt}
+\caption{Audit trail for the computational deliverables.}\label{tab:audit}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{3.4cm}X}
+\toprule
+Archive file & Role and independent check\\
+\midrule
+\texttt{README.md} & Installation, run sequence, expected outputs, and caveats from project root.\\
+\texttt{code/heat.py} & Conservative operator and FTCS/BE/CN integrators; verify boundary handling and eigenmode amplification.\\
+\texttt{code/run\_core.py} & Executes convergence, stability, fidelity, variable-$\kappa$, and cost suites; compare outputs against Section~4.\\
+\texttt{code/extra\_figures.py} & Generates supplementary diagnostic plots; verify alignment with analytic amplification curves.\\
+\texttt{code/test\_heat.py} & Automated regression test (necessary but not sufficient for full validation).\\
+\texttt{results/results.csv} & Machine-readable outputs; recompute empirical orders and spot-check reported table entries.\\
+\texttt{figures/*.png}, \texttt{*.pdf} & Embedded figures; visually verify actual rendered data plots rather than placeholder boxes.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\clearpage
+\section{AI Transparency Log}
+Table~\ref{tab:ai} records AI assistance categories and required independent human verification steps for the claim audits in Section~7.2.
+
+\noindent\fbox{%
+\begin{minipage}{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}
+\textbf{AI Transparency Record --- Human Verification Statement}\par\smallskip
+Generative AI assisted with report organisation, mathematical explanations, numerical-code drafting, figure planning, and language editing. AI output was not accepted as independent mathematical or computational evidence. All derivations, code stencils, and numerical claims require independent hand verification and reproducible program execution by the team, who retain full responsibility for accuracy and attribution.
+\end{minipage}%
+}
+\medskip
+
+\begin{table}[htbp]\centering\footnotesize
+\caption{AI assistance and verification record.}\label{tab:ai}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.8cm}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X}
+\toprule
+Item & Purpose & Output considered & Required independent human verification\\
+\midrule
+AI-1 & Structure \& language & Section layout, wording, and LaTeX formatting & Check against Project~3 rubric and writing standards; verify scientific precision.\\
+AI-2 & Code drafting & Draft FTCS, BE, CN, and conservative-flux routines & Inspect stencils, boundary loading, and final-step logic; rerun tests and oracles.\\
+AI-3 & Mathematical proofs & Draft stability, LTE, and energy derivations & Re-derive key steps by hand; verify assumptions, signs, norms, and constants.\\
+AI-4 & Experiment planning & Convergence, stability, fidelity, and cost designs & Regenerate all figures and CSV outputs from submitted code; verify observed orders.\\
+AI-5 & Consistency review & Captions, claim scoping, and limitation edits & Cross-check every stated claim against its table, plot, derivation, or data source.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\noindent\textbf{Team confirmation:} We have updated this log to reflect our actual AI use and independently verified all material claims attributed to our work.\\[.6cm]
+\noindent Reviewer(s): All Members
+\hfill Date: 16 December 2026
+
+\clearpage
+\section{Individual Contribution Statements}
+Each team member must complete their own statement following the \texttt{ICS\_ibvp.tex} requirements, describing only work personally performed and referencing specific files, experiments, commits, or reviews. Cover-page roles alone do not establish contribution.
+\par\medskip
+
+
+\subsection*{Member 1}
+\noindent\fbox{\begin{minipage}[t]{0.94\linewidth}
+\vspace{.2cm}
+
+\noindent\textbf{Name: Yiling Tian}
+\hfill \textbf{Student ID: 2362445}
+
+\textbf{Role this project:} Project Manager\\[.55cm]
+
+\textbf{1. My specific contributions to this project:}
+
+\begin{enumerate}[leftmargin=1.5em, itemsep=0.2em]
+    \item Organised the overall structure of
+    \texttt{main.tex}, ensuring that the theoretical
+    analysis, numerical experiments and real-world
+    application followed a clear and consistent order.
+
+    \item Coordinated the integration of the report,
+    code, figures and numerical results. I checked
+    that the explanations and conclusions were
+    consistent with the experimental outputs.
+
+    \item Reviewed the discussion of models M0--M3,
+    particularly their physical assumptions and
+    limitations, and helped ensure that the report
+    met the project requirements.
+\end{enumerate}
+
+\par\vspace{.3cm}
+
+\noindent\textbf{2. The hardest conceptual or computational
+obstacle I encountered:}\\[.15cm]
+
+The main challenge was understanding why the original
+soil diffusion model could not reproduce the observed
+temperature peak at 4 inches. By reviewing the maximum
+principle and boundary conditions, I understood how
+physical assumptions can limit numerical predictions.
+
+\par\vspace{.3cm}
+
+\noindent\textbf{3. One numerical claim I can defend:}\\[.15cm]
+
+The maximum initial and boundary temperature was
+$86^\circ\mathrm{F}$, while the observed temperature
+at 4 inches reached $89^\circ\mathrm{F}$.
+According to the maximum principle, the original
+source-free diffusion model cannot reproduce this
+peak simply by refining the numerical grid.
+
+\par\vspace{.3cm}
+
+\noindent\textbf{4. One AI-assisted item I checked,
+corrected, or rejected:}\\[.15cm]
+
+I reviewed AI-assisted explanations of the soil
+models and checked them against the mathematical
+analysis and numerical results. I corrected
+statements that confused improved fitting accuracy
+with physical model validation.
+
+\par\vspace{.3cm}
+
+\noindent\textbf{5. One aspect I still do not fully
+understand:}\\[.15cm]
+
+I still find it difficult to determine how uniquely
+the thermal parameters of complex soil models can
+be identified from a short observation period,
+especially when different parameter values produce
+similar predictions.
+
+\par\vspace{.5cm}
+
+\textbf{Signature: Yiling Tian}
+\hfill \textbf{Date:16 December 2026}
+
+\end{minipage}}
+\clearpage
+
+
+
+
+\subsection*{Member 2}
+\noindent\fbox{%
+\begin{minipage}[t]{0.94\linewidth}
+\small
+\setlength{\parindent}{0pt}
+\vspace{.1cm}
+
+\noindent\textbf{Name:} Hang Yin
+\hfill \textbf{Student ID:} 2362260\\[.25cm]
+
+\textbf{Role this project:} Report Revision, Formatting \& Content Integration\\[.25cm]
+
+\textbf{1. My specific contributions to this project:}\\[.08cm]
+I was responsible for revising the overall report, standardising its
+LaTeX formatting and layout, and refining the technical content for
+clarity and coherence. I unified the mathematical notation and
+grid-indexing conventions across the theoretical derivation,
+algorithm description, and layered soil formulation, condensed
+repetitive passages, and resolved LaTeX compilation and layout
+issues affecting tables, figures, and the reproduction card. I also
+aligned the exposition with academic writing standards so that all
+assumptions, numerical evidence, and limitations were presented
+consistently across sections.
+
+\par\vspace{.15cm}
+
+\textbf{2. The hardest conceptual or computational obstacle I encountered:}\\[.08cm]
+The hardest obstacle was ensuring that mathematical claims remained
+strictly valid across both the idealised constant-coefficient
+benchmarks and the heterogeneous, boundary-forced soil application.
+While revising the text, it was easy for wording from the
+homogeneous Fourier or energy-decay analysis to carry over
+inappropriately into the variable-coefficient and forced soil
+sections. Distinguishing which properties persist under conservative
+discretisation and which fail under time-varying boundary forcing
+required checking every statement against its underlying
+assumptions.
+
+\par\vspace{.15cm}
+
+\textbf{3. One numerical claim I can defend:}\\[.08cm]
+For the layered soil column discretised on a uniform grid using
+series thermal resistance across interface faces ($\ell_1+\ell_2=h$),
+the discrete operator $A$ governing homogeneous perturbations
+remains symmetric negative definite. Consequently, both Backward
+Euler (BE) and Crank--Nicolson (CN) retain unconditional
+perturbation stability, and BE remains unconditionally monotone as
+an M-matrix. However, unlike the homogeneous Dirichlet heat
+equation, the total discrete energy of the forced soil column need
+not decay monotonically because surface forcing continuously injects
+or removes thermal energy.
+
+\par\vspace{.15cm}
+
+\textbf{4. One AI-assisted item I checked, corrected, or rejected:}\\[.08cm]
+An AI-assisted draft of the report contained technical and
+structural inconsistencies: it mixed incompatible interior-node
+indexing conventions ($N-1$ versus $N$ interior points) between the
+core theory and the layered soil model, left generic unverified
+placeholder wording in the reproducibility section, and omitted the
+soil-data workflow from the reproduction documentation. I checked
+these passages against the mathematical formulation and project
+structure, rejected the boilerplate draft text, unified the indexing
+to $j=1,\dots,N$ with $h=1/(N+1)$, and rewrote the affected sections
+to match the actual implementation.
+
+\par\vspace{.15cm}
+
+\textbf{5. One aspect I still do not fully understand:}\\[.08cm]
+I still do not fully understand how sharp global error bounds behave
+when the thermal diffusivity has a jump discontinuity that does not
+align with grid nodes. Although series-resistance (harmonic) face
+averaging preserves discrete flux continuity and operator symmetry,
+it is less clear to me under what exact regularity conditions
+second-order accuracy in both $L^2$ and $L^\infty$ norms is
+preserved globally near a material interface without local mesh
+refinement.
+
+\par\vspace{.2cm}
+
+\textbf{Signature:} Hang Yin
+\hfill \textbf{Date:} 16 December 2026
+
+\end{minipage}%
+}
+\clearpage
+
+
+
+
+\subsection*{Member 3}
+\noindent\fbox{\begin{minipage}[t]{0.94\linewidth}
+\vspace{.2cm}
+
+\noindent\textbf{Name:} Chuanwei Liu
+\hfill \textbf{Student ID:} 2362826\\[.55cm]
+
+\textbf{Role this project:} Code Checking, Verification \& Organization\\[.55cm]
+
+\textbf{1. My specific contributions to this project:}\\[.15cm]
+I was responsible for checking the project code, verifying the
+numerical outputs, and organising the code and results. I inspected
+the implementations of the finite-difference solvers and the
+soil-model scripts, reran the regression and reproduction checks,
+and cross-checked the generated tables and figures against the
+reported values. I also checked boundary forcing, initial conditions
+and data/output alignment to help ensure that the code, numerical
+results and report were consistent.
+
+\par\vspace{.4cm}
+
+\textbf{2. The hardest conceptual or computational obstacle I encountered:}\\[.15cm]
+The hardest obstacle was separating genuine numerical accuracy from
+simple visual agreement or an apparent convergence rate. In
+particular, coupled refinement with $\Delta t \propto h^2$ can hide
+the first-order temporal errors of FTCS and BE behind second-order
+spatial errors. I therefore needed to examine isolated spatial and
+temporal refinement against the exact or semidiscrete reference
+solutions.
+
+\par\vspace{.4cm}
+
+\textbf{3. One numerical claim I can defend:}\\[.15cm]
+For FTCS at $N=99$ with the highest discrete mode
+$\sin(99\pi x)$ initially excited at $T=0.02$, the final maximum
+amplitude was $8.208\times10^{-1}$ at $r=0.50$ but grew to
+$2.674\times10^{6}$ at $r=0.51$. This abrupt transition agrees with
+the finite-grid stability boundary
+$r_c=\left[2\cos^2(\pi h/2)\right]^{-1}$ and verifies that the
+stability threshold can be detected only when the highest mode is
+properly excited.
+
+\par\vspace{.4cm}
+
+\textbf{4. One AI-assisted item I checked, corrected, or rejected:}\\[.15cm]
+An AI-assisted explanation treated the spectral stability of CN as
+evidence that it would also preserve nonnegative physical
+temperatures. I checked this claim against the box-profile test and
+rejected it: at $N=99$ and $r=50$, CN remained bounded but produced
+a minimum value of $-0.50452$ and two strict sign changes. I
+corrected the interpretation to distinguish stability from positivity
+and physical fidelity.
+
+\par\vspace{.4cm}
+
+\textbf{5. One aspect I still do not fully understand:}\\[.15cm]
+I still do not fully understand how to distinguish weak parameter
+identifiability from optimisation failure in the soil inverse
+problem. Agreement among several optimisation starts and a full-rank
+local sensitivity matrix may indicate a stable local fit, but they
+do not establish global uniqueness, especially when the observation
+record is short and model errors are correlated.
+
+\par\vspace{.6cm}
+
+\textbf{Signature:} Chuanwei Liu
+\hfill \textbf{Date:16 December 2026}
+
+\end{minipage}}
+\clearpage
+
+
+
+\subsection*{Member 4}
+\noindent\fbox{\begin{minipage}[t]{0.94\linewidth}
+\vspace{.2cm}
+
+\noindent\textbf{Name:} Yuhan Guo
+\hfill \textbf{Student ID:} 2361200\\[.55cm]
+
+\textbf{Role this project:} Visualization \& Report\\[.55cm]
+
+\textbf{1. My specific contributions to this project:}\\[.15cm]
+I was responsible for organising the report and preparing the
+presentation slides and script. I reviewed the numerical results
+and figures in Sections 4 and 5 to ensure consistency between
+the report and presentation. I also contributed to the discussion
+of the real-world soil application, particularly the boundary
+conditions, the comparison of models M0--M3 and the interpretation
+of discrepancies between numerical predictions and observations.
+
+\par\vspace{.4cm}
+
+\textbf{2. The hardest conceptual or computational obstacle I encountered:}\\[.15cm]
+The most challenging part for me was understanding why a stable
+and convergent numerical method could still produce inaccurate
+predictions for real soil temperatures. By examining the maximum
+principle and the measured boundary conditions, I gradually
+understood how the assumptions of the mathematical model could
+restrict its ability to reproduce the observed temperatures.
+
+\par\vspace{.4cm}
+
+\textbf{3. One numerical claim I can defend:}\\[.15cm]
+The observed temperature at 4 inches reached
+$89\,^{\circ}\mathrm{F}$, while the maximum initial and boundary
+temperature was $86\,^{\circ}\mathrm{F}$. According to the maximum
+principle, the original source-free diffusion model cannot
+reproduce this peak by adjusting the positive thermal diffusivity
+alone. This motivated the investigation of alternative surface
+boundary conditions in M3.
+
+\par\vspace{.4cm}
+
+\textbf{4. One AI-assisted item I checked, corrected, or rejected:}\\[.15cm]
+During the preparation of the AI-assisted presentation, I noticed
+that some figures did not appear in the corresponding report.
+I questioned their experimental basis and reviewed the relationship
+between the figures and the reported results to improve consistency
+between the presentation and the report.
+
+\par\vspace{.4cm}
+
+\textbf{5. One aspect I still do not fully understand:}\\[.15cm]
+I still find it difficult to determine whether improvements in
+prediction accuracy arise from more realistic physical assumptions
+or from the increased flexibility of a more complex model,
+especially when the available observation period is limited.
+
+\par\vspace{.6cm}
+
+\textbf{Signature: Yuhan Guo}
+\hfill \textbf{Date:16 December 2026}
+
+\end{minipage}}
+\clearpage
+
+
+
+\subsection*{Member 5}
+\noindent\fbox{\begin{minipage}[t]{0.94\linewidth}
+\vspace{.2cm}
+
+\noindent\textbf{Name:} YuDa Guo
+\hfill \textbf{Student ID:} 2363232\\[.55cm]
+
+\textbf{Role this project:} Report Revision \& Model Improvement\\[.55cm]
+
+\textbf{1. My specific contributions to this project:}\\[.15cm]
+I was responsible for revising and improving the Project~3 report
+and contributed to the development and comparison of the
+soil-temperature models. I reviewed the model assumptions,
+numerical results and figures against the saved outputs, and
+revised the discussion of models M0--M3 so that the soil application
+was presented as a conditional hindcast rather than an independent
+validation. I also contributed to the interpretation of the
+moisture-dependent conductivity term and the remaining discrepancy
+at 4 inches.
+
+\par\vspace{.4cm}
+
+\textbf{2. The hardest conceptual or computational obstacle I encountered:}\\[.15cm]
+The hardest conceptual obstacle was determining whether a lower
+prediction error from a more complex model reflected a more realistic
+physical assumption or merely greater fitting flexibility. Because
+the soil observation period was short and several parameters were
+weakly identified, an improvement in RMSE alone did not provide a
+clear answer.
+
+\par\vspace{.4cm}
+
+\textbf{3. One numerical claim I can defend:}\\[.15cm]
+With the same measured 2- and 20-inch boundary histories and equal
+relative-depth weighting, M2 reduced the conditional 18--19 August
+RMSE relative to M1 from $3.182$ to $3.043\,^{\circ}\mathrm{C}$
+at 4 inches and from $1.220$ to $0.747\,^{\circ}\mathrm{C}$
+at 8 inches. This supports improved exploratory agreement only:
+the 4-inch cold bias remained about $2.97\,^{\circ}\mathrm{C}$,
+and the moisture-conductivity increment reached its lower bound.
+
+\par\vspace{.4cm}
+
+\textbf{4. One AI-assisted item I checked, corrected, or rejected:}\\[.15cm]
+An AI-assisted draft described the lower M2/M3 errors as evidence
+that the revised model was more physically accurate. I checked this
+claim against the report and rejected that interpretation, because
+M0--M2 and M3 use different boundary information and the later soil
+results were conditional hindcasts. I revised the wording so that it
+reports only the improvement supported by the calculations while
+retaining the key limitations.
+
+\par\vspace{.4cm}
+
+\textbf{5. One aspect I still do not fully understand:}\\[.15cm]
+I still find it difficult to separate a genuine improvement in
+physical realism from the benefit of additional model flexibility
+when the observation period is limited and multiple parameters are
+weakly identified. In the soil application, this uncertainty is
+increased because the models use different boundary information and
+the available data do not uniquely determine the material law.
+
+\par\vspace{.6cm}
+
+\textbf{Signature:} YuDa Guo
+\hfill \textbf{Date:16 December 2026}
+
+\end{minipage}}
+\clearpage
+
+
+\section{Supplementary Derivations: Time-Dependent Boundary Oracle}
+To verify time-dependent Dirichlet loading in Section~5.4 (Table~\ref{tab:soilverify}), consider constant diffusivity $\alpha = 4\times 10^{-7}\,\mathrm{m}^2/\mathrm{s}$ on $z\in[z_0,z_1]$ with length $L = z_1 - z_0 = 0.4572\,\mathrm{m}$, initial temperature $T(z,0)=10+2z$, and both boundaries increasing linearly at rate $c = 0.5/3600\,\mathrm{K/s}$. Defining the lifted perturbation
+\[
+w(z,t) = T(z,t) - (10 + 2z + ct)
+\]
+produces a homogeneous Dirichlet problem $w_t = \alpha w_{zz} - c$ with $w(z_0,t)=w(z_1,t)=0$ and $w(z,0)=0$. Expanding in continuous sine modes $\sin(k_m(z-z_0))$ with $k_m = m\pi/L$ gives nonzero coefficients only for odd $m$:
+\[
+\hat{w}_m(t) = -\frac{4c}{m\pi\alpha k_m^2}\left(1 - e^{-\alpha k_m^2 t}\right), \qquad m = 1, 3, 5, \ldots
+\]
+Truncating through $m=1999$ yields the continuous spatial oracle in Table~\ref{tab:soilverify}. For isolated temporal refinement at $36$ intervals, projecting the constant forcing $-c$ onto the orthonormal discrete sine eigenvectors of $A$ and integrating each scalar modal ODE exactly via $(e^{\lambda_j t}-1)/\lambda_j$ yields the independent semidiscrete temporal oracle.
+
+\section{Question Evolution}
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+\item \textbf{Q0 (Initial):} Can heat diffusion explain observed soil-temperature variations at depth?
+\item \textbf{Q1 (Feasible baseline):} Can measured $2\,$in and $20\,$in endpoint histories and a constant effective diffusivity explain interior temperatures at $4\,$in and $8\,$in?
+\item \textbf{Q2 (Evidence-driven revision):} Given the continuous maximum-principle discrepancy and persistent negative bias, does a candidate two-layer model reduce held-out interior residuals without degrading diurnal attenuation and phase diagnostics? Computed results confirm a trade-off between RMSE reduction and diurnal fidelity.
+\end{itemize}
+
+\section{Additional soil comparisons}\label{app:checks}
+\paragraph{Restricted material laws.}
+With the M2 grid, boundaries and balanced objective, we tested three spatially uniform dry conductivities. On 18--19 August, RMSE pairs at 4 and 8 inches were $(4.396,1.253)$ for constant properties, $(4.435,1.234)$ with moisture-dependent capacity and $(4.375,1.318)$ with that capacity and $k=k_d+\Delta k\,\min(1,\theta/0.45)^p$, in degrees Celsius. The last fit reached $k_d=0.05$ and $\Delta k=4$ at opposite search limits ($[0.05,2]$ and $[0.01,4]$ in SI units, $p\in[0.2,5]$). Joint refinement changed temperatures by at most $0.0534\,^\circ$C. See \texttt{soil\_bounded\_material.py} for settings.
+\paragraph{Empirical comparison.}
+For each depth we fitted $a+bT_2(t-\ell)+cT_{20}(t)$ on 15--17 August and selected delays from 0--12 hours on 18--20 August. The selected delays were 2 and 6 hours. On 21--31 August the empirical RMSEs were 0.522 and 0.461 degrees Celsius versus 3.029 and 1.233 for original M1. Both use observed boundaries. This post-hoc comparison evaluates a different model family and provides no independent test of M2.
+\renewcommand{\refname}{Bibliography}
+\addcontentsline{toc}{section}{Bibliography}
+\begin{thebibliography}{99}
+\bibitem{scan} USDA Natural Resources Conservation Service, Soil Climate Analysis Network (SCAN), Circleville (2125:UT:SCAN), hourly observations, 15--20 August 2019, supplied CSV. Programme: \url{https://www.nrcs.usda.gov/resources/data-and-reports/soil-climate-analysis-network}. Downloaded 2 December 2026 via \url{https://wcc.sc.egov.usda.gov/reportGenerator/}.
+\bibitem{soilreport} USDA Natural Resources Conservation Service, \emph{Custom Soil Resource Report for Loa-Marysvale Area, Utah, Parts of Piute, Wayne, and Garfield Counties}, 2 December 2026, p.~14.
+\bibitem{leveque} R. J. LeVeque, \emph{Finite Difference Methods for Ordinary and Partial Differential Equations}, SIAM, 2007.
+\bibitem{strikwerda} J. C. Strikwerda, \emph{Finite Difference Schemes and Partial Differential Equations}, 2nd ed., SIAM, 2004.
+\bibitem{hundsdorfer} W. Hundsdorfer and J. G. Verwer, \emph{Numerical Solution of Time-Dependent Advection-Diffusion-Reaction Equations}, Springer, 2003.
+\bibitem{thomee} V. Thom\'ee, \emph{Galerkin Finite Element Methods for Parabolic Problems}, 2nd ed., Springer, 2006.
+\bibitem{morton} K. W. Morton and D. F. Mayers, \emph{Numerical Solution of Partial Differential Equations: An Introduction}, 2nd ed., Cambridge University Press, 2005.
+\bibitem{rannacher1984} R. Rannacher, Finite element solution of diffusion problems with irregular data, \emph{Numerische Mathematik}, 43 (1984), pp.~309--327.
+\bibitem{crank1947} J. Crank and P. Nicolson, A practical method for numerical evaluation of solutions of partial differential equations of the heat-conduction type, \emph{Proceedings of the Cambridge Philosophical Society}, 43 (1947), pp.~50--67.
+\bibitem{richtmyer} R. D. Richtmyer and K. W. Morton, \emph{Difference Methods for Initial-Value Problems}, 2nd ed., Wiley-Interscience, 1967.
+\bibitem{iserles} A. Iserles, \emph{A First Course in the Numerical Analysis of Differential Equations}, 2nd ed., Cambridge University Press, 2009.
+\end{thebibliography}
+
+\end{document}
