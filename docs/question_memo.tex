@@ -1,0 +1,23 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=25mm]{geometry}
+\usepackage{amsmath}
+\begin{document}
+\begin{center}{\Large Project 3: Question Memo}\par Team K --- Circleville soil heat transfer\par Retrospective formulation record, 2 December 2026\end{center}
+\section*{1. Motivation and users}
+Agricultural researchers need to understand how daily temperature fluctuations propagate through the root zone. A simple diffusion model may help diagnose whether observed subsurface temperatures are consistent with vertical conduction. This is a conditional explanation, not an operational forecast.
+\section*{2. Principal question}
+Given observed temperatures at 2 and 20 inches, can a one-dimensional diffusion model reproduce the temperature histories at 4 and 8 inches? Does a candidate soil horizon interface improve held-out agreement?
+\section*{3. Measurements and missing information}
+USDA SCAN Circleville (2125:UT:SCAN) provides 144 hourly records from 15--20 August 2019, downloaded 2 December 2026. Temperatures are converted from Fahrenheit to Celsius and depths from inches to metres. The USDA soil survey describes a typical horizon boundary at 5 inches; it is not a direct measurement of thermal properties at the sensor. The exact export query, time-zone convention and sensor uncertainty remain unconfirmed.
+\section*{4. Simplest defensible model}
+On $0.0508<z<0.508$ m, use $T_t=(\alpha T_z)_z$ with positive effective diffusivity, measured endpoint histories interpolated linearly, and a piecewise-linear initial profile through the four initial observations. Assume uniform volumetric heat capacity, no internal source and no lateral or advective heat transport. Compare constant diffusivity with a candidate two-layer model at $z=0.127$ m. Require temperature and flux continuity at the interface.
+\newpage
+\section*{5. Quantities of interest and possible outcomes}
+Measure RMSE, signed bias, daily harmonic amplitude ratio and phase lag at the interior sensors. Fit the constant model on five consecutive days for in-sample diagnostics. Separately fit both models on 15--17 August and freeze parameters for 18--19 August, with 20 August as an additional check. Lower held-out errors and improved harmonic diagnostics would support the layered hypothesis; persistent bias or worse phase agreement would limit it. The initial observation is excluded from fitting errors.
+\section*{6. Falsifier and independent evidence}
+The source-free positive-diffusion model cannot exceed the maximum of the reconstructed initial profile and prescribed boundary histories. The observed 4-inch peak of 89 F exceeds the model bound of 86 F. This is a model-adequacy failure under the stated assumptions, not evidence that the numerical scheme is unstable. Compare refined numerical predictions and independent analytic oracles to separate numerical and modelling errors. Report parameter sensitivity rather than treating fitted diffusivities as directly measured properties.
+\section*{7. Feasibility and fallback}
+Weeks 11--13 scope: verify the baseline heat solver, implement measured boundary forcing, calibrate the constant model, then compare the layered candidate and document limitations. The fallback is a constant-diffusivity conditional hindcast with quantified residuals and harmonic diagnostics. No additional moisture-dependent model or operational forecast is required.
+\section*{Chronology}
+This memo reconstructs the formulation from the available project materials; it is not evidence of a Week 10 submission.
+\end{document}

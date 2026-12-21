@@ -1,0 +1,3 @@
+Circleville 2125:UT:SCAN, hourly 2019-08-15 through 2019-08-20. Original supplied CSV and USDA soil report in data/. Downloaded 2 December 2026 (team-confirmed). Portal: https://wcc.sc.egov.usda.gov/reportGenerator/ ; soil survey: https://websoilsurvey.sc.egov.usda.gov/App/WebSoilSurvey.aspx . Exact export query and time zone not confirmed. Official programme: https://www.nrcs.usda.gov/resources/data-and-reports/soil-climate-analysis-network
+43933ec09b577ec659fc6f66e7089e4727891fa2af3a26c65ce70c42bf832f62  data/20261202_03382103959_117_Soil_Report.pdf
+9f2939a4f7bf58e8a4e9bb44cb42e272f0eed691ed3d37c72907b96d33c376b1  data/Circleville_SCAN_2019_Aug.csv
